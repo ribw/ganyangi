@@ -1,8 +1,8 @@
 /* 가냥이 키우기 · Service Worker
  * 캐시 우선 + 백그라운드 갱신(stale-while-revalidate) · 오프라인에서도 지도·앱이 그대로 열려요.
- * 캐시 이름: unifl-v1.0.0  (배포 때 VERSION 과 함께 올려 주세요)
+ * 캐시 이름: unifl-v1.0.1  (배포 때 VERSION 과 함께 올려 주세요)
  */
-var CACHE = 'unifl-v1.0.0';
+var CACHE = 'unifl-v1.0.1';
 var PRECACHE = [
   './',
   'index.html',

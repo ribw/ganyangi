@@ -2,7 +2,7 @@
 """가냥이 키우기 · 미리보기 스크린샷 (390×844 · dsf 2 · 라이트/다크)
 
 중립적인 데모 데이터(그라데이션 테스트 이미지)만 사용합니다. 실명·실제 날짜·얼굴 사진 없음.
-결과: /workspace/screenshots/unifl/v1.0.0/
+결과: /workspace/screenshots/unifl/v1.0.1/
 """
 import base64
 import functools
@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-OUT = pathlib.Path("/workspace/screenshots/unifl/v1.0.0")
+OUT = pathlib.Path("/workspace/screenshots/unifl/v1.0.1")
 OUT.mkdir(parents=True, exist_ok=True)
 PORT = 8795
 
@@ -313,12 +313,26 @@ def main():
         pg.evaluate("window.scrollTo(0, 0)")
         pg.wait_for_timeout(350)
         shot("03_home_dark_navy_390.png")
-        # 다크 지도
+        # 다크 지도 (시·도 외곽선 · 경계선 · 라벨)
         pg.click('#tabBar [data-act="go-tab"][data-v="map"]')
         pg.wait_for_timeout(500)
         shot("18_kr_map_dark_navy_390.png")
+        shot("dark_kr_map_390.png")
+        pg.click('[data-act="map-scope"][data-v="world"]')
+        pg.wait_for_timeout(500)
+        shot("dark_world_map_390.png")
+        pg.click('[data-act="map-scope"][data-v="kr"]')
+        pg.wait_for_timeout(250)
         pg.click('[data-act="map-fit"]')
         pg.wait_for_timeout(200)
+        # 다크 홈: 캘린더(오늘 29 대비) · 문화/맛집 카드
+        home()
+        pg.evaluate("() => { const el = document.querySelector('[data-blk=\"calendar\"]'); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 74); }")
+        pg.wait_for_timeout(350)
+        shot("dark_calendar_390.png")
+        pg.evaluate("() => { const el = document.querySelector('[data-blk=\"culture\"]'); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 74); }")
+        pg.wait_for_timeout(350)
+        shot("dark_culture_food_390.png")
         # 다시 글래스로
         pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
         pg.wait_for_timeout(300)
@@ -348,6 +362,7 @@ def main():
         # 07 세계 지도
         pg.click('[data-act="map-scope"][data-v="world"]')
         pg.wait_for_timeout(500)
+        shot("light_world_map_390.png")
         click_region(pg, "392")
         pg.wait_for_timeout(500)
         shot("07_world_map_390.png")
@@ -375,6 +390,11 @@ def main():
         pg.click('[data-blk="culture"] .chead')
         pg.wait_for_timeout(350)
         shot("10_culture_detail_390.png")
+        pg.click('[data-act="cats-edit"][data-kind="culture"]')
+        pg.wait_for_timeout(300)
+        shot("20_culture_cat_edit_390.png")
+        pg.click('.sheet [data-act="sheet-close"]')
+        pg.wait_for_timeout(200)
         pg.click('[data-act="detail-back"]')
         pg.wait_for_timeout(300)
 

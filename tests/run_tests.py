@@ -56,6 +56,44 @@ def report(results, label):
     return not failed
 
 
+def parse_map_js(txt, var_name):
+    body = txt[txt.index(var_name) + len(var_name):].strip()
+    if body.endswith(';'):
+        body = body[:-1]
+    return json.loads(body)
+
+
+def map_path_stats(data):
+    """모든 SVG <path> 조각의 bbox 폭·이어진 두 점의 |dx| 최대값과 40% 초과 목록."""
+    w = data["w"]
+    worst = 0.0
+    widest = 0.0
+    over = []
+    items = data.get("countries") or data.get("regions") or []
+    for item in items:
+        name = item.get("ko") or item.get("n")
+        for seg in item["d"].split("Z"):
+            if "M" not in seg:
+                continue
+            nums = seg.replace("M", "").replace("L", " ").split()
+            pts = [(float(nums[i]), float(nums[i + 1])) for i in range(0, len(nums) - 1, 2)]
+            if not pts:
+                continue
+            xs = [p[0] for p in pts]
+            widest = max(widest, max(xs) - min(xs))
+            for i in range(len(pts) - 1):
+                dx = abs(pts[i + 1][0] - pts[i][0])
+                worst = max(worst, dx)
+                if dx > w * 0.4:
+                    over.append((name, round(dx, 1)))
+            if len(pts) > 2:
+                dx = abs(pts[0][0] - pts[-1][0])
+                worst = max(worst, dx)
+                if dx > w * 0.4:
+                    over.append((name + ' (close)', round(dx, 1)))
+    return worst, widest, over
+
+
 def main():
     ok_all = True
     html = read(ROOT / "index.html")
@@ -127,7 +165,7 @@ def main():
     purposes = {(i.get("sizes"), i.get("purpose")) for i in manifest.get("icons", [])}
     check(("512x512", "any") in purposes and ("512x512", "maskable") in purposes, "manifest any + maskable 512 아이콘")
     check("<title>가냥이 키우기</title>" in html, "<title> 가냥이 키우기")
-    check("unifl-v1.0.0" in sw, "sw.js 캐시 이름 unifl-v1.0.0")
+    check("unifl-v1.0.1" in sw, "sw.js 캐시 이름 unifl-v1.0.1")
     for asset in ["index.html", "manifest.json", "data/kr-sigungu.js", "data/world-countries.js", "icon-512-maskable.png"]:
         check(asset in sw, f"sw.js 프리캐시에 {asset}")
     check("cache.match" in sw and "fetch(req)" in sw, "sw.js 캐시 우선 + 백그라운드 갱신")
@@ -164,6 +202,51 @@ def main():
         check(nm in kr, f"한국 지도에 {nm}")
     check("window.WORLD_COUNTRIES=" in world and world.count('"i":"') >= 170, "세계 지도 170+ 국가 오프라인 내장")
     check('"ko":"한국"' in world and '"ko":"일본"' in world, "세계 지도 한국어 국가명")
+
+    # 4-4-1. v1.0.1 세계 지도: 날짜변경선(±180°) 분할 → 가로줄 아티팩트 0건
+    wj = parse_map_js(world, "window.WORLD_COUNTRIES=")
+    kj = parse_map_js(kr, "window.KR_SIGUNGU=")
+    w_worst, w_widest, w_over = map_path_stats(wj)
+    check(len(w_over) == 0 and w_worst <= wj["w"] * 0.4,
+          f"세계 지도 가로줄 아티팩트 0건 (최대 |dx| {w_worst:.1f} ≤ {wj['w'] * 0.4:.0f} · 조각 최대 폭 {w_widest:.1f})")
+    k_worst, k_widest, k_over = map_path_stats(kj)
+    check(len(k_over) == 0 and k_worst <= kj["w"] * 0.4,
+          f"한국 지도 가로줄 아티팩트 0건 (최대 |dx| {k_worst:.1f})")
+    ru = [c for c in wj["countries"] if c.get("ko") == "러시아"]
+    fj = [c for c in wj["countries"] if c.get("ko") == "피지"]
+    check(bool(ru) and ru[0]["d"].count("M") >= 4, "러시아: 날짜변경선 분할로 조각 2개+ (동서 양쪽)")
+    check(bool(fj) and fj[0]["d"].count("M") >= 3, "피지: 날짜변경선 분할 조각 + 원래 섬")
+    # 세계 지도 라벨 메타데이터 (cx·cy·면적·대륙)
+    meta_ok = all(all(k in c for k in ("cx", "cy", "a", "r")) for c in wj["countries"])
+    check(meta_ok, "세계 지도 국가별 라벨 위치(cx·cy)·면적(a)·대륙(r) 메타")
+    ko_c = [c for c in wj["countries"] if c.get("i") == "410"]
+    check(bool(ko_c) and abs(ko_c[0]["cx"] - 855) < 15 and 130 < ko_c[0]["cy"] < 165, "한국 라벨 위치 (한반도 부근)")
+    # 17개 시·도 외곽선 + 현행 명칭
+    provs = kj.get("provinces", [])
+    check(len(provs) == 17, f"한국 지도 시·도 외곽선 17개 (실제 {len(provs)})")
+    pnames = {p["n"] for p in provs}
+    check(pnames >= {"서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"}, "시·도 17개 이름")
+    check(all(p.get("d", "").count("M") >= 1 and "cx" in p and "cy" in p for p in provs), "시·도 외곽선 경로·라벨 좌표")
+    r23030 = [r for r in kj["regions"] if r["c"] == "23030"]
+    check(bool(r23030) and r23030[0]["n"] == "미추홀구", "인천 23030 현행 명칭 = 미추홀구")
+    r21070 = [r for r in kj["regions"] if r["c"] == "21070"]
+    check(bool(r21070) and r21070[0]["n"] == "남구", "부산 21070 남구는 그대로")
+
+    # 4-4-2. v1.0.1 UI/테마 정적 검사
+    check("var VERSION = '1.0.1'" in html, "Core VERSION = 1.0.1")
+    check('name="color-scheme" content="only light"' in html, "Chrome 자동 다크(강제 다크) 차단 meta color-scheme")
+    check(".map-prov {" in html and ".map-prov-label" in html and ".map-cont-label" in html, "지도 시·도 외곽선·대륙/시·도 라벨 CSS")
+    check("map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .9" in html, "지도 경계선 선명한 stroke-width·색 변수")
+    check(html.count("--map-stroke:") >= 6 and "--map-stroke: #FFFFFF" not in html, "6개 테마 모두 뚜렷한 지도 경계색")
+    check("map-searchbar" in html and "지역 검색 · 시·도 선택" in html and "나라 검색" in html, "지도 상단 [지역 검색·시·도 선택] / [나라 검색] 시트")
+    check("mapSearchListHtml" in html and "data-act=\"ms-pick\"" in html and "data-act=\"ms-pv\"" in html, "지역/나라 검색 → 포커스 선택")
+    check("addCategory" in html and "updateCategory" in html and "deleteCategory" in html and 'data-form="cat"' in html, "커스텀 카테고리 추가·수정·삭제(문화·맛집·가계부)")
+    check("--today-bg" in html and "--today-fg" in html and "background: var(--today-bg); color: var(--today-fg)" in html, "캘린더 오늘 날짜 고대비 색(--today-bg/--today-fg)")
+    check("--today-bg: #F2F6FF; --today-fg: #0B1222" in html, "딥 네이비 오늘 날짜 흰 원 + 짙은 글자")
+    check("cal-photo-add" in html and "cal-addhint" in html and "event-photo-pick" in html and "event-photo-del" in html and "event-edit" in html, "캘린더 사진 추가·변경·삭제 UX")
+    check("latestOurEvent" in html, "홈 카드 사진 바로 달기(latestOurEvent)")
+    check("foodTagChips" in html and "tag-add-input" in html and "fTagNew" in html, "맛집 커스텀 태그 직접 추가")
+    check("updateEvent" in html and "일정을 수정했어요" in html, "일정 수정(사진 포함)")
 
     # 4-5. apps_script.gs 보안 규칙
     check("e.postData.contents" in gs and "e.parameter" not in gs, "doPost: POST 본문만( e.parameter 폴백 없음)")

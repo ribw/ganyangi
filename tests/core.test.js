@@ -244,19 +244,84 @@ t('습관 체크: 같은 날 둘 다 체크하면 ♥ · 주간 카운트 · 토
 /* 8. 문화 기록장 */
 t('문화 기록장: 카테고리·별점·삭제', function () {
   var s = Core.emptyState();
-  eq(Core.addCulture(s, { cat: 'nope', title: 'x' }), null);
-  eq(Core.addCulture(s, { cat: 'movie', title: '' }), null);
+  eq(Core.addCulture(s, { cat: 'movie', title: '' }), null, '제목 없음');
   var a = Core.addCulture(s, { cat: 'movie', title: '어떤 영화', date: '2026-12-01', rating: 4.5, review: '좋았음', photo: ph('photo_c001') });
   Core.addCulture(s, { cat: 'exhibit', title: '어떤 전시', rating: 9 });
   var c = Core.addCulture(s, { cat: 'escape', title: '어떤 방탈출' });
-  yes(a && c);
-  eq(s.culture.length, 3);
+  var unknown = Core.addCulture(s, { cat: 'nope', title: '분류 없는 기록' });
+  yes(a && c && unknown);
+  eq(unknown.cat, '', '없는 카테고리는 미분류로 저장');
+  eq(s.culture.length, 4);
   eq(s.culture[1].rating, 5, '별점 0~5 제한');
   eq(s.culture.filter(function (x) { return x.cat === 'movie'; }).length, 1);
-  Core.updateCulture(s, a.id, { review: '아주 좋았음', rating: 3 });
+  Core.updateCulture(s, a.id, { review: '아주 좋았음', rating: 3, cat: 'exhibit' });
   eq(s.culture[0].rating, 3);
+  eq(s.culture[0].cat, 'exhibit', '카테고리 변경');
   eq(Core.deleteCulture(s, a.id), true);
-  eq(s.culture.length, 2);
+  eq(s.culture.length, 3);
+});
+t('커스텀 카테고리: 문화·맛집·가계부 추가·이름/이모지 변경·삭제 (기록은 미분류로)', function () {
+  var s = Core.emptyState();
+  eq(Core.catsOf(s, 'culture').length, 3);
+  eq(Core.catsOf(s, 'food').length, 3);
+  eq(Core.catsOf(s, 'ledger').length, 8);
+  var c1 = Core.addCategory(s, 'culture', { name: '  팝콘 맛집 ', icon: '🍿' });
+  yes(c1);
+  eq(c1.name, '팝콘 맛집');
+  eq(c1.icon, '🍿');
+  eq(Core.catsOf(s, 'culture').length, 4);
+  eq(Core.addCategory(s, 'culture', { name: '영화' }), null, '같은 이름 중복 불가');
+  eq(Core.addCategory(s, 'culture', { name: '   ' }), null, '이름 필수');
+  eq(Core.addCategory(s, 'nope', { name: 'x' }), null, '알 수 없는 kind');
+  var rec = Core.addCulture(s, { cat: c1.id, title: '팝콘의 제왕' });
+  eq(rec.cat, c1.id);
+  var up = Core.updateCategory(s, 'culture', c1.id, { name: '영화관 스낵', icon: '🥤' });
+  eq(up.name, '영화관 스낵');
+  eq(up.icon, '🥤');
+  eq(s.culture[0].cat, c1.id, '기존 기록은 그대로 연결');
+  eq(Core.deleteCategory(s, 'culture', c1.id), true);
+  eq(Core.catsOf(s, 'culture').length, 3);
+  eq(s.culture[0].cat, '', '삭제한 카테고리의 기록은 미분류로');
+  eq(Core.catOf(s, 'culture', '').name, '미분류');
+  eq(Core.deleteCategory(s, 'culture', c1.id), false, '이미 지운 카테고리');
+  var f1 = Core.addCategory(s, 'food', { name: '분식', icon: '🍢' });
+  var fo = Core.addFood(s, { cat: f1.id, name: '김밥집' });
+  eq(fo.cat, f1.id);
+  eq(Core.updateFood(s, fo.id, { cat: 'western' }).cat, 'western');
+  Core.deleteCategory(s, 'food', f1.id);
+  eq(Core.catsOf(s, 'food').length, 3);
+  var l1 = Core.addCategory(s, 'ledger', { name: '주차', icon: '🅿️' });
+  var g = Core.addLedgerGroup(s, { title: '드라이브', date: '2026-12-28' });
+  var it = Core.addLedgerItem(s, g.id, { title: '주차비', amount: 3000, cat: l1.id });
+  eq(it.cat, l1.id);
+  Core.deleteCategory(s, 'ledger', l1.id);
+  eq(s.ledger.groups[0].items[0].cat, '', '가계부도 삭제 시 미분류');
+  /* 기본 3개를 모두 지우면 0개 — 기본값으로 되돌아가지 않는다 */
+  Core.catsOf(s, 'culture').slice().forEach(function (c) { Core.deleteCategory(s, 'culture', c.id); });
+  eq(Core.catsOf(s, 'culture').length, 0);
+  var norm = Core.normalizeState(JSON.parse(JSON.stringify(s)));
+  eq(norm.cats.culture.length, 0, '저장·복원해도 0개 유지');
+  var r0 = Core.addCulture(norm, { title: '카테고리 없이 기록', cat: 'anything' });
+  eq(r0.cat, '', '카테고리가 없어도 미분류로 기록 가능');
+  /* v1.0.0 상태(cats 없음)를 불러오면 기본 카테고리로 시작 */
+  var legacy = Core.normalizeState({ culture: [{ cat: 'movie', title: '옛 영화' }], food: [{ cat: 'korean', name: '옛 식당' }] });
+  eq(legacy.cats.culture.length, 3);
+  eq(legacy.culture[0].cat, 'movie');
+  eq(legacy.food[0].cat, 'korean');
+  var dirty = Core.normalizeState({ cats: { culture: [{ id: 'bad id!', name: 'x' }, { id: 'ok1', name: '  ', icon: '🎬' }, { id: 'ok2', name: '전시', icon: '🖼️🖼️🖼️' }, { id: 'ok2', name: '중복' }] } });
+  eq(dirty.cats.culture.length, 1);
+  eq(dirty.cats.culture[0].icon, '🖼️');
+  eq(dirty.culture.length, 0);
+});
+t('캘린더: 최근 우리 일정 (사진 유무 무관) — 홈 카드 사진 바로 달기', function () {
+  var s = Core.emptyState();
+  Core.addEvent(s, { date: '2026-12-20', title: '지난 데이트', who: 'both', photo: ph('photo_0002') });
+  Core.addEvent(s, { date: '2026-12-28', title: '최근 우리 약속', who: 'both' });
+  Core.addEvent(s, { date: '2026-12-27', title: 'A 일정', who: 'a' });
+  Core.addEvent(s, { date: '2027-01-03', title: '미래 데이트', who: 'both' });
+  eq(Core.latestOurEvent(s, TODAY).title, '최근 우리 약속');
+  eq(Core.recentDatePhoto(s, TODAY).photo.id, 'photo_0002', '사진은 사진 있는 최근 일정에서');
+  eq(Core.latestOurEvent(s, '2026-12-19'), null, '오늘 이전만');
 });
 
 /* 9. 맛집 기록장 */
@@ -282,8 +347,9 @@ t('맛집 기록장: 카테고리·태그·지도 링크·정렬', function () {
   eq(byName[0].name, '가게 하나');
   eq(byName[2].name, '다른 카페');
   eq(s.food.filter(function (x) { return x.cat === 'korean'; }).length, 1);
+  eq(Core.addFood(s, { cat: 'nope', name: '분류 없는 맛집' }).cat, '', '없는 카테고리는 미분류로');
   eq(Core.deleteFood(s, b.id), true);
-  eq(s.food.length, 2);
+  eq(s.food.length, 3);
 });
 
 /* 10. 공유 앨범 */
@@ -492,7 +558,7 @@ t('JSON 백업 내보내기 → 가져오기 왕복', function () {
   var text = Core.exportBackup(s);
   var parsed = JSON.parse(text);
   eq(parsed.app, 'couple-unifl');
-  eq(parsed.version, '1.0.0');
+  eq(parsed.version, '1.0.1');
   var r = Core.parseBackup(text);
   eq(r.ok, true);
   eq(r.state.ddays.length, 1);
