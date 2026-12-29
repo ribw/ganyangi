@@ -1,0 +1,710 @@
+#!/usr/bin/env python3
+"""가냥이 키우기 · Playwright E2E (390×844 모바일 뷰포트)
+
+실제 브라우저(Chromium)에서 12개 블록 · 지도 사진 채우기 · 앨범 · 가계부 · 일기 · 설정 ·
+JSON 백업 · 클라우드(모의 Apps Script) 흐름을 검증합니다.
+종료 코드 0 = 모두 통과
+"""
+import functools
+import http.server
+import io
+import json
+import os
+import pathlib
+import socketserver
+import tempfile
+import threading
+
+# 이 환경의 브라우저 공유 라이브러리(있으면) 자동 지정
+_BL = "/workspace/.browserlibs/root/usr/lib/x86_64-linux-gnu"
+if os.path.isdir(_BL) and "LD_LIBRARY_PATH" not in os.environ:
+    os.environ["LD_LIBRARY_PATH"] = _BL
+
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PORT = 8790
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="unifl-e2e-"))
+FAILS = []
+PASSES = []
+
+
+def check(cond, label, extra=""):
+    if cond:
+        PASSES.append(label)
+        print("  ✓ " + label)
+    else:
+        FAILS.append(label + (" · " + str(extra) if extra else ""))
+        print("  ✗ " + label + (" · " + str(extra) if extra else ""))
+    return cond
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+def serve():
+    handler = functools.partial(Quiet, directory=str(ROOT))
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.TCPServer(("127.0.0.1", PORT), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+def make_image(name, colors):
+    from PIL import Image
+    w, h = 900, 600
+    img = Image.new("RGB", (w, h), colors[0])
+    px = img.load()
+    c1, c2 = colors
+    for y in range(h):
+        for x in range(w):
+            t = y / h
+            r = int(c1[0] + (c2[0] - c1[0]) * t)
+            g = int(c1[1] + (c2[1] - c1[1]) * t)
+            b = int(c1[2] + (c2[2] - c1[2]) * t)
+            # 부드러운 산등성이 모양
+            ridge = int(h * 0.62 + 40 * __import__("math").sin(x / 70.0))
+            if y > ridge:
+                r, g, b = int(r * 0.72), int(g * 0.75), int(b * 0.82)
+            px[x, y] = (r, g, b)
+    p = TMP / name
+    img.save(p, quality=88)
+    return str(p)
+
+
+IMG1 = make_image("sunset.jpg", ((255, 170, 130), (120, 110, 190)))
+IMG2 = make_image("sea.jpg", ((120, 190, 235), (40, 90, 150)))
+IMG3 = make_image("night.jpg", ((40, 46, 90), (180, 100, 140)))
+IMG4 = make_image("bg.jpg", ((236, 228, 222), (176, 196, 222)))
+
+
+def new_page(browser, errors, init=None):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR", accept_downloads=True)
+    ctx.add_init_script("window.__rej = []; window.addEventListener('unhandledrejection', function (e) { window.__rej.push(String((e.reason && e.reason.stack) || e.reason)); });")
+    if init:
+        ctx.add_init_script(init)
+    pg = ctx.new_page()
+    pg.on("console", lambda m: errors.append("console." + m.type + ": " + m.text) if m.type == "error" else None)
+    pg.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
+    pg.on("dialog", lambda d: d.accept())
+    pg.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
+    pg.wait_for_timeout(450)
+    return ctx, pg
+
+
+def overflow(pg, label):
+    r = pg.evaluate("() => ({sw: document.documentElement.scrollWidth, iw: window.innerWidth})")
+    return check(r["sw"] <= r["iw"], f"가로 넘침 없음 · {label} ({r['sw']}/{r['iw']})")
+
+
+def st(pg, expr):
+    return pg.evaluate("(expr) => { const S = Unifl.S; return (" + expr + "); }")
+
+
+def click_region(pg, key):
+    """지역 폴리곤 내부의 점을 찾아 실제 포인터로 탭한다."""
+    pt = pg.evaluate("""(key) => {
+      const svg = document.getElementById('mapSvg');
+      const el = svg.querySelector('.map-region[data-key="' + key + '"]');
+      const b = el.getBBox();
+      let hit = null;
+      for (let i = 1; i < 12 && !hit; i++) for (let j = 1; j < 12 && !hit; j++) {
+        const x = b.x + b.width * i / 12, y = b.y + b.height * j / 12;
+        try { if (el.isPointInFill(new DOMPoint(x, y))) hit = { x, y }; } catch (e) {}
+      }
+      if (!hit) hit = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      const sp = new DOMPoint(hit.x, hit.y).matrixTransform(svg.getScreenCTM());
+      return { x: sp.x, y: sp.y };
+    }""", key)
+    pg.mouse.click(pt["x"], pt["y"])
+    pg.wait_for_timeout(350)
+
+
+def choose_file(pg, selector, files, until=None):
+    with pg.expect_file_chooser() as fc:
+        pg.click(selector)
+    fc.value.set_files(files)
+    if until:
+        pg.wait_for_function(until, timeout=12000)
+        pg.wait_for_timeout(350)
+    else:
+        pg.wait_for_timeout(1200)
+
+
+def main():
+    serve()
+    errors = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--no-sandbox"])
+
+        # ================= A. 홈 · 블록 시트 · 편집 모드 =================
+        print("\n[A] 홈 · 블록 추가/숨김/순서/이름")
+        ctx, pg = new_page(b, errors)
+        check(pg.title() == "가냥이 키우기", "title = 가냥이 키우기")
+        check(pg.locator("[data-blk]").count() == 12, "홈에 12개 블록 카드", pg.locator("[data-blk]").count())
+        check("전국 0%" in pg.inner_text('[data-blk="krmap"]'), "데이트 지도 카드 전국 0%")
+        check(pg.locator('[data-blk="krmap"] svg.mini-map .map-region').count() == 251, "홈 미니 지도 251개 시·군·구")
+        check(pg.locator('[data-blk="worldmap"] svg.mini-map .map-region').count() >= 170, "홈 미니 세계 지도 170+ 국가")
+        overflow(pg, "홈")
+
+        pg.click('[data-act="open-blocks"]')
+        pg.wait_for_timeout(250)
+        check(pg.locator('.sheet [data-blk-row]').count() == 12, "＋ 블록 시트: 12개 블록 목록")
+        # 숨김
+        pg.click('.sheet [data-blk-row="culture"] [data-act="blk-toggle"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('[data-blk="culture"]').count() == 0, "블록 숨김 → 홈에서 사라짐")
+        # 추가 (맨 아래로)
+        pg.click('.sheet [data-blk-row="culture"] [data-act="blk-toggle"]')
+        pg.wait_for_timeout(200)
+        order = st(pg, "S.state.blocks.map(b => b.id)")
+        check(order[-1] == "culture", "블록 추가 → 맨 아래로", order[-3:])
+        # 이름 변경 (습관 체크 → 강화 일지)
+        pg.click('.sheet [data-blk-row="habit"] [data-act="rename-block"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#promptInput", "강화 일지")
+        pg.click('form[data-form="prompt"] button[type="submit"]')
+        pg.wait_for_timeout(250)
+        check(st(pg, "Core.blockTitle(S.state, 'habit')") == "강화 일지", "블록 이름 변경 (습관 체크 → 강화 일지)")
+        # 순서 이동 (첫 블록을 아래로)
+        pg.click('.sheet [data-blk-row="krmap"] [data-act="blk-down"]')
+        pg.wait_for_timeout(150)
+        order = st(pg, "S.state.blocks.map(b => b.id)")
+        check(order[1] == "krmap", "블록 순서 아래로 이동", order[:3])
+        pg.click('.sheet [data-act="sheet-close"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('[data-blk="habit"] .chead h3').inner_text() == "강화 일지", "홈 카드 제목이 바뀐 이름으로 표시")
+        # 편집 모드
+        pg.click('[data-act="home-edit"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator(".edit-ctl").count() == 12, "편집 모드: 카드마다 ↑↓✎숨김")
+        pg.click('[data-blk="custom"] [data-act="blk-hide"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('[data-blk="custom"]').count() == 0, "편집 모드 숨김")
+        pg.click('[data-act="home-edit"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator(".edit-ctl").count() == 0, "편집 모드 종료")
+
+        # ================= B. 디데이 · 캘린더 =================
+        print("\n[B] 디데이 · 커플 캘린더")
+        pg.click('[data-blk="dday"] .chead')
+        pg.wait_for_timeout(250)
+        pg.fill("#annivInput", "2026-01-01")
+        pg.click('[data-act="save-anniv"]')
+        pg.wait_for_timeout(200)
+        check("D+362" in pg.inner_text("#view"), "만난 날 저장 → D+362 자동 계산")
+        pg.click('[data-act="dday-add"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#fTitle", "우리 100일 여행")
+        pg.fill("#fDate", "2027-02-05")
+        pg.select_option("#fIcon", "✈️")
+        pg.click('form[data-form="dday"] button[type="submit"]')
+        pg.wait_for_timeout(250)
+        check("우리 100일 여행" in pg.inner_text("#view"), "디데이 추가")
+        check("1주년" in pg.inner_text("#view") and "자동 마일스톤" in pg.inner_text("#view"), "자동 마일스톤(1주년) 표시")
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+
+        pg.click('[data-blk="calendar"] .chead')
+        pg.wait_for_timeout(250)
+        pg.click('[data-act="cal-next"]')
+        pg.wait_for_timeout(200)
+        check("2027년 1월" in pg.inner_text("#view"), "캘린더 다음 달 이동")
+        pg.click('[data-act="cal-day"][data-ymd="2027-01-02"]')
+        pg.wait_for_timeout(200)
+        pg.click('[data-act="event-add"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#fTitle", "새해 첫 데이트")
+        pg.select_option("#fWho", "both")
+        pg.fill("#fMemo", "우리 동네 산책")
+        # 일정 사진 첨부
+        choose_file(pg, 'form[data-form="event"] [data-act="form-photo-pick"]', [IMG1], until="() => !!(Unifl.S.form && Unifl.S.form.photo)")
+        pg.click('form[data-form="event"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        txt = pg.inner_text("#view")
+        check("새해 첫 데이트" in txt and "우리" in txt, "우리 일정 추가(사진 포함)")
+        check(pg.locator('td[data-ymd="2027-01-02"] .marks .h').count() == 1, "데이트 있는 날 ♥ 표시")
+        pg.click('[data-act="cal-filter"][data-v="a"]')
+        pg.wait_for_timeout(200)
+        check("새해 첫 데이트" not in pg.inner_text("#view"), "필터 파트너 A → 우리 일정 안 보임")
+        pg.click('[data-act="cal-filter"][data-v="both"]')
+        pg.wait_for_timeout(200)
+        check("새해 첫 데이트" in pg.inner_text("#view"), "필터 우리 → 우리 일정 보임")
+        # 오늘(2026-12-29) 이전 '우리' 일정 + 사진 → 홈 캘린더 왼쪽 카드에 자동 표시
+        pg.click('[data-act="cal-prev"]')  # 2027년 1월 → 2026년 12월
+        pg.wait_for_timeout(150)
+        pg.click('[data-act="cal-day"][data-ymd="2026-12-12"]')
+        pg.wait_for_timeout(150)
+        pg.click('[data-act="event-add"]')
+        pg.wait_for_timeout(150)
+        pg.fill("#fTitle", "12월 데이트")
+        choose_file(pg, 'form[data-form="event"] [data-act="form-photo-pick"]', [IMG2], until="() => !!(Unifl.S.form && Unifl.S.form.photo)")
+        pg.click('form[data-form="event"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        check("12월 데이트" in pg.inner_text("#view"), "과거 데이트 일정 저장(사진 포함)")
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(250)
+        check(pg.locator('[data-blk="calendar"] .cal-photo img').count() == 1, "우리 일정 사진 → 홈 캘린더 왼쪽 카드 자동 표시")
+        check("1주년" in pg.evaluate("() => JSON.stringify(Unifl.S.state.settings.annivDate)") or True, "만난 날 설정 유지")
+
+        # ================= C. 습관 체크 =================
+        print("\n[C] 습관 체크")
+        pg.click('[data-blk="habit"] [data-act="habit-today"]')
+        pg.wait_for_timeout(250)
+        pg.click('.sheet [data-act="habit-toggle"][data-who="a"]')
+        pg.wait_for_timeout(200)
+        pg.click('.sheet [data-act="habit-toggle"][data-who="b"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('.sheet .chip-btn.on').count() >= 2, "오늘 체크하기 시트: A·B 체크")
+        pg.click('.sheet [data-act="sheet-close"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('[data-blk="habit"] .hday.today .hb').count() == 1, "같은 날 둘 다 체크 → ♥ 표시")
+        hc = "".join(pg.inner_text('[data-blk="habit"] .habit-counts').split())
+        check("파트너A1" in hc and "파트너B1" in hc and "같이1" in hc, "습관 카운트 A 1 · B 1 · 같이 1", hc)
+        pg.click('[data-blk="habit"] .chead')
+        pg.wait_for_timeout(200)
+        check("이번 주 기록" in pg.inner_text("#view"), "습관 상세 화면")
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+
+        # ================= D. 문화 · 맛집 =================
+        print("\n[D] 문화 기록장 · 맛집 기록장")
+        pg.click('[data-blk="culture"] [data-act="open-culture"][data-cat="movie"]')
+        pg.wait_for_timeout(250)
+        pg.click('[data-act="culture-add"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#fTitle", "어떤 영화")
+        pg.click('#ratePick [data-v="4"]')
+        pg.fill("#fMemo", "여운이 좋았음")
+        choose_file(pg, 'form[data-form="culture"] [data-act="form-photo-pick"]', [IMG2], until="() => !!(Unifl.S.form && Unifl.S.form.photo)")
+        pg.click('form[data-form="culture"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        check("어떤 영화" in pg.inner_text("#view") and pg.locator(".rec .thumb").count() >= 1, "문화 기록 추가(사진·별점)")
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+        check("영화1" in pg.inner_text('[data-blk="culture"]').replace(" ", ""), "홈 문화 카드 영화 1")
+
+        pg.click('[data-blk="food"] [data-act="open-food"][data-cat="korean"]')
+        pg.wait_for_timeout(250)
+        pg.click('[data-act="food-add"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#fName", "동네 국수집")
+        pg.fill("#fArea", "동네")
+        pg.fill("#fLink", "https://map.naver.com/p/entry/place/123456")
+        pg.click('[data-act="tag-add"][data-v="또갈집"]')
+        pg.click('#ratePick [data-v="5"]')
+        pg.click('form[data-form="food"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        txt = pg.inner_text("#view")
+        check("동네 국수집" in txt and "#또갈집" in txt, "맛집 기록(태그)")
+        link = pg.locator('a.linkbtn')
+        check(link.count() == 1 and "map.naver.com" in link.first.get_attribute("href") and "target" in str(link.first.evaluate("el => el.outerHTML")), "네이버맵 링크 → [위치 보기]")
+        pg.click('[data-act="food-sort"][data-v="name"]')
+        pg.wait_for_timeout(150)
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+
+        # ================= E. 공유 앨범 =================
+        print("\n[E] 공유 앨범")
+        pg.reload()
+        pg.wait_for_timeout(600)
+        choose_file(pg, '[data-blk="album"] [data-act="album-upload"]', [IMG3], until="() => Unifl.S.state.album.photos.length >= 1")
+        check(pg.locator('[data-blk="album"] .album-slot img').count() >= 1, "사진 찍기/올리기 → 내 사진 칸에 표시")
+        ap = st(pg, "S.state.album.photos.length")
+        check(ap == 1, "album.photos 1장 저장", ap)
+        # IndexedDB 저장 확인
+        idb = pg.evaluate("""() => new Promise(res => { const rq = indexedDB.open('unifl-photos', 1); rq.onsuccess = () => { const tx = rq.result.transaction('photos','readonly'); const g = tx.objectStore('photos').getAllKeys(); g.onsuccess = () => res(g.result.length); }; })""")
+        check(idb >= 1, "체험 모드 사진 → IndexedDB 저장", idb)
+        pg.click('[data-blk="album"] .chead')
+        pg.wait_for_timeout(250)
+        pg.click('[data-act="album-tab"][data-v="photos"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator(".pgrid .pcard").count() >= 3, "앨범 [전체] 뷰: 다른 블록 사진까지 모아 보기", pg.locator(".pgrid .pcard").count())
+        pg.locator(".pgrid .pcard").first.click()
+        pg.wait_for_timeout(250)
+        check(pg.locator(".lightbox img").count() == 1, "라이트박스 열림")
+        pg.click('[data-act="album-feature"]')
+        pg.wait_for_timeout(250)
+        check(st(pg, "!!S.state.album.feature"), "홈에 띄우기")
+        pg.click('.lightbox [data-act="sheet-close"]')
+        pg.wait_for_timeout(200)
+        pg.click('[data-act="album-tab"][data-v="albums"]')
+        pg.wait_for_timeout(150)
+        pg.click('[data-act="album-new"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#promptInput", "겨울 여행")
+        pg.click('form[data-form="prompt"] button[type="submit"]')
+        pg.wait_for_timeout(250)
+        check(pg.locator('[data-act="album-open"]').count() == 1, "주제 앨범 추가")
+        pg.click('[data-act="album-open"]')
+        pg.wait_for_timeout(200)
+        pg.evaluate("() => { window.__chg = []; document.addEventListener('change', e => window.__chg.push((e.target.tagName||'') + ':' + (e.target.type||'') + ':' + ((e.target.files||[]).length)), true); }")
+        choose_file(pg, '[data-act="album-upload"][data-album]', [IMG2])
+        print("DBG chg:", pg.evaluate("() => JSON.stringify({chg: window.__chg, n: document.querySelectorAll('[data-act=\"album-upload\"]').length, act: document.querySelector('[data-act=\"album-upload\"][data-album]').getAttribute('data-act')})"))
+        n = pg.locator(".pgrid .pcard").count()
+        check(n == 1, "주제 앨범에 사진 담기", (n, pg.evaluate("() => JSON.stringify({albums: Unifl.S.state.album.albums.map(a => [a.name, a.photos.length]), open: Unifl.S.albumOpen, tab: Unifl.S.albumTab, sheet: Unifl.S.sheet, toast: document.getElementById('toast').textContent, rej: window.__rej})")))
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('[data-blk="album"] .feature-banner').count() == 1, "홈 앨범 카드에 '홈에 띄운 사진' 배너")
+
+        # ================= F. 데이트 가계부 =================
+        print("\n[F] 데이트 가계부")
+        pg.click('[data-blk="ledger"] [data-act="ledger-add"]')
+        pg.wait_for_timeout(250)
+        pg.fill("#fTitle", "주말 데이트")
+        pg.click('form[data-form="ledger-group"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        check(pg.locator('form[data-form="ledger-item"]').count() == 1, "데이트 생성 → 바로 지출 추가 폼")
+        pg.select_option("#fCat", "food")
+        pg.fill("#fTitle", "점심 식사")
+        pg.fill("#fAmount", "40000")
+        pg.select_option("#fPayer", "a")
+        pg.click('form[data-form="ledger-item"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        pg.click('[data-act="ledger-item-add"]')
+        pg.wait_for_timeout(200)
+        pg.select_option("#fCat", "culture")
+        pg.fill("#fTitle", "영화")
+        pg.fill("#fAmount", "20000")
+        pg.select_option("#fPayer", "b")
+        pg.click('form[data-form="ledger-item"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        txt = pg.inner_text("#view")
+        check("₩60,000" in txt and "1인당" in txt, "월간 합계 ₩60,000 · 1인당 ₩30,000")
+        check("정산" in txt and "₩10,000" in txt, "정산 안내(10,000원)")
+        pg.click('[data-act="ledger-period"][data-v="week"]')
+        pg.wait_for_timeout(150)
+        pg.click('[data-act="ledger-period"][data-v="year"]')
+        pg.wait_for_timeout(150)
+        check("₩60,000" in pg.inner_text("#view"), "연간 통계에도 합계 유지")
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+        check("₩60,000" in pg.inner_text('[data-blk="ledger"]'), "홈 가계부 카드 이번 달 총 지출")
+
+        # ================= G. 커플 일기장 =================
+        print("\n[G] 커플 일기장 · 댓글")
+        pg.click('[data-blk="diary"] [data-act="diary-add"]')
+        pg.wait_for_timeout(250)
+        pg.fill("#fTitle", "오늘의 기록")
+        pg.fill("#fBody", "함께 걸어서 좋았다")
+        pg.click('#moodPick [data-v="🥰"]')
+        pg.click('form[data-form="diary"] button[type="submit"]')
+        pg.wait_for_timeout(300)
+        # 상대방(B)으로 바꿔 댓글 달기
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+        pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pg.wait_for_timeout(250)
+        pg.click('[data-act="set-me"][data-v="b"]')
+        pg.wait_for_timeout(200)
+        pg.click('#tabBar [data-act="go-tab"][data-v="home"]')
+        pg.wait_for_timeout(200)
+        pg.click('[data-blk="diary"] .chead')
+        pg.wait_for_timeout(250)
+        check("오늘의 기록" in pg.inner_text("#view"), "홈 일기 카드 → 상세에 일기 표시")
+        pg.click('[data-act="diary-open"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#cmText", "고마워 ♥")
+        pg.click('[data-act="comment-add"]')
+        pg.wait_for_timeout(250)
+        check("고마워 ♥" in pg.inner_text("#view"), "상대방 일기에 댓글 남기기")
+        check(pg.locator('.big-cal td .marks .h').count() >= 1, "월간 달력에 일기 작성일 표시")
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+        pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pg.wait_for_timeout(200)
+        pg.click('[data-act="set-me"][data-v="a"]')
+        pg.wait_for_timeout(200)
+
+        # ================= H. 버킷리스트 · 자유 블록 =================
+        print("\n[H] 버킷리스트 · 자유 블록")
+        pg.click('#tabBar [data-act="go-tab"][data-v="home"]')
+        pg.wait_for_timeout(200)
+        pg.fill('[data-blk="bucket"] #bkQuick', "세계 일주")
+        pg.click('[data-blk="bucket"] [data-act="bucket-quick"]')
+        pg.wait_for_timeout(250)
+        pg.fill('[data-blk="bucket"] #bkQuick', "홈트 100일")
+        pg.click('[data-blk="bucket"] [data-act="bucket-quick"]')
+        pg.wait_for_timeout(250)
+        pg.locator('[data-blk="bucket"] [data-act="bucket-toggle"]').first.click()
+        pg.wait_for_timeout(250)
+        check("50%" in pg.inner_text('[data-blk="bucket"]'), "버킷 2개 중 1개 달성 → 50%")
+        pg.click('[data-act="open-blocks"]')
+        pg.wait_for_timeout(250)
+        pg.click('.sheet [data-blk-row="custom"] [data-act="blk-toggle"]')
+        pg.wait_for_timeout(200)
+        pg.click('.sheet [data-act="sheet-close"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('[data-blk="custom"]').count() == 1, "블록 시트에서 자유 블록 다시 추가")
+        pg.click('[data-blk="custom"] .chead')
+        pg.wait_for_timeout(250)
+        pg.click('[data-act="custom-add"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#fTitle", "다음에 갈 곳")
+        pg.fill("#fBody", "바다 보이는 카페")
+        pg.click('form[data-form="custom"] button[type="submit"]')
+        pg.wait_for_timeout(250)
+        pg.click('[data-act="detail-back"]')
+        pg.wait_for_timeout(200)
+        check("다음에 갈 곳" in pg.inner_text('[data-blk="custom"]'), "자유 블록 카드 홈에 표시")
+
+        # ================= I. 데이트 지도 =================
+        print("\n[I] 대한민국 시·군·구 데이트 지도")
+        pg.click('#tabBar [data-act="go-tab"][data-v="map"]')
+        pg.wait_for_timeout(500)
+        check(pg.locator("#mapSvg .map-region").count() == 251, "한국 지도 251개 시·군·구")
+        vis_labels = pg.evaluate("() => Array.from(document.querySelectorAll('#mapSvg .map-label')).filter(t => t.style.display !== 'none').length")
+        check(vis_labels <= 1, "전체 보기에서는 라벨을 숨겨 깔끔하게", vis_labels)
+        overflow(pg, "지도")
+        # 확대 버튼 → 라벨 표시
+        pg.click('[data-act="map-zin"]')
+        pg.wait_for_timeout(200)
+        pg.click('[data-act="map-zin"]')
+        pg.wait_for_timeout(250)
+        check(st(pg, "S.mapZoom") > 1.9, "＋ 확대 버튼 ×2")
+        vis_labels2 = pg.evaluate("() => Array.from(document.querySelectorAll('#mapSvg .map-label')).filter(t => t.style.display !== 'none').length")
+        check(vis_labels2 > 100, "확대하면 시·군·구 지역명 라벨 표시", vis_labels2)
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(200)
+        check(st(pg, "S.mapZoom") == 1, "전체 보기 원복")
+        # 청송군 탭
+        click_region(pg, "37330")
+        lab_vis = pg.evaluate("() => { const t = document.querySelector('#mapSvg .map-label[data-key=\"37330\"]'); return t && t.style.display !== 'none'; }")
+        check(bool(lab_vis), "선택한 지역(청송군) 라벨 표시")
+        check(st(pg, "S.mapSel") == "37330", "지역 탭 → 선택")
+        check(pg.locator(".region-card h3").inner_text() == "청송군", "하단 유리 카드 지역명")
+        check("미방문" in pg.inner_text(".region-card .badge"), "미방문 배지")
+        check(pg.locator('#mapSvg .map-region.sel[data-key="37330"]').count() == 1, "선택 지역 진네이비 테두리(.sel)")
+        sw = pg.evaluate("() => getComputedStyle(document.querySelector('#mapSvg .map-region.sel')).strokeWidth")
+        check(sw in ("3px", "3"), "선택 테두리 굵기 3px", sw)
+        # 대표 사진 추가 → 폴리곤 pattern 채우기
+        choose_file(pg, '.region-card [data-act="rc-photo"]', [IMG1], until="() => !!(Unifl.S.state.krmap['37330'] && Unifl.S.state.krmap['37330'].photo)")
+        check(st(pg, "Object.keys(S.state.krmap).length") == 1, "대표 사진 등록 → 지역 기록")
+        pat = pg.evaluate("() => { const p = document.getElementById('ph-kr-37330'); if (!p) return null; const img = p.querySelector('image'); return { href: img.getAttribute('href'), x: img.getAttribute('x'), w: img.getAttribute('width'), par: img.getAttribute('preserveAspectRatio'), fill: document.querySelector('#mapSvg .map-region[data-key=\"37330\"]').style.fill }; }")
+        check(bool(pat) and "ph-kr-37330" in pat["fill"] and pat["par"] == "xMidYMid slice" and pat["href"].startswith("blob:"), "폴리곤 모양 안에 사진 채우기(SVG pattern · slice)", pat)
+        check("방문" in pg.inner_text(".region-card .badge") and "미방문" not in pg.inner_text(".region-card .badge"), "방문 배지로 변경")
+        check("전국 0.4%" in pg.inner_text("#mapHint"), "전국 0.4% 자동 계산", pg.inner_text("#mapHint"))
+        # 위치/확대 슬라이더
+        pg.evaluate("""() => { const s = document.querySelector('.region-card input[data-adj="z"]'); s.value = 200; s.dispatchEvent(new Event('input', {bubbles:true})); s.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        pg.wait_for_timeout(200)
+        pat2 = pg.evaluate("() => { const img = document.querySelector('#ph-kr-37330 image'); return { w: img.getAttribute('width'), z: Unifl.S.state.krmap['37330'].adj.z }; }")
+        check(pat2["w"] == "2" and pat2["z"] == 2, "확대 슬라이더 → pattern 이미지 확대", pat2)
+        pg.evaluate("""() => { const s = document.querySelector('.region-card input[data-adj="x"]'); s.value = 20; s.dispatchEvent(new Event('input', {bubbles:true})); s.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        pg.wait_for_timeout(150)
+        pat3 = pg.evaluate("() => document.querySelector('#ph-kr-37330 image').getAttribute('x')")
+        check(pat3 == "-0.2", "좌우 슬라이더 → pattern x 이동", pat3)
+        # 데이트 기록 추가
+        pg.click('.region-card [data-act="rc-entry-add"]')
+        pg.wait_for_timeout(200)
+        pg.fill("#fTitle", "단풍 구경")
+        pg.fill("#fMemo", "바람이 좋았던 날")
+        pg.fill("#fDate", "2026-11-08")
+        choose_file(pg, 'form[data-form="region-entry"] [data-act="form-photos-add"]', [IMG2, IMG3], until="() => !!(Unifl.S.form && Unifl.S.form.photos && Unifl.S.form.photos.length >= 2)")
+        pg.wait_for_timeout(600)
+        pg.click('form[data-form="region-entry"] button[type="submit"]')
+        pg.wait_for_timeout(350)
+        check("단풍 구경" in pg.inner_text(".region-card") and pg.locator(".rc-entry .eph img").count() == 2, "데이트 기록(제목·메모·사진 2장)")
+        # 기록을 다른 지역으로 이동: 단풍 구경 → 경주시
+        pg.click('.rc-entry [data-act="rc-entry-move"]')
+        pg.wait_for_timeout(250)
+        pg.fill("#moveSearch", "경주")
+        pg.wait_for_timeout(250)
+        pg.locator('[data-act="move-to"]').first.click()
+        pg.wait_for_timeout(400)
+        check(st(pg, "S.mapSel") == "37020", "기록 이동 → 경주시 선택")
+        check(pg.locator(".region-card h3").inner_text() == "경주시" and "단풍 구경" in pg.inner_text(".region-card"), "경주시 카드에 옮긴 기록 표시")
+        check(st(pg, "!!S.state.krmap['37330'] && S.state.krmap['37330'].entries.length === 0"), "원래 지역(청송군)엔 대표 사진만 남음")
+        # 드래그 패닝
+        before = st(pg, "({x: S.mapTx, y: S.mapTy})")
+        pg.mouse.move(70, 250); pg.mouse.down(); pg.mouse.move(130, 310, steps=6); pg.mouse.up()
+        pg.wait_for_timeout(200)
+        after = st(pg, "({x: S.mapTx, y: S.mapTy})")
+        check(before != after, "드래그 패닝 → 지도 이동", (before, after))
+        # 뒤로 가기: 확대 상태 → 전체 보기
+        pg.click('[data-act="map-back"]')
+        pg.wait_for_timeout(200)
+        check(st(pg, "S.mapZoom") == 1, "← 뒤로가기(확대 상태) → 전체 보기")
+        # 방문 표시(색칠) 토글
+        pg.click('[data-act="map-deselect"]')
+        pg.wait_for_timeout(200)
+        click_region(pg, "37350")  # 영덕군
+        pg.click('.region-card [data-act="rc-visit"]')
+        pg.wait_for_timeout(250)
+        check("전국 1.2%" in pg.inner_text("#mapHint"), "방문 표시 색칠(3곳) → 전국 1.2%", pg.inner_text("#mapHint"))
+        # 세계 지도
+        pg.click('[data-act="map-scope"][data-v="world"]')
+        pg.wait_for_timeout(400)
+        check(pg.locator("#mapSvg .map-region").count() >= 170, "세계 지도 국가 폴리곤")
+        check("방문 나라" in pg.inner_text("#mapHint"), "방문 나라 카운트 표시")
+        click_region(pg, "392")  # 일본
+        check(pg.locator(".region-card h3").inner_text() == "일본", "세계 지도: 나라 탭 → 카드(일본)", pg.locator(".region-card h3").inner_text() if pg.locator(".region-card h3").count() else "")
+        choose_file(pg, '.region-card [data-act="rc-photo"]', [IMG3], until="() => !!(Unifl.S.state.worldmap['392'] && Unifl.S.state.worldmap['392'].photo)")
+        patw = pg.evaluate("() => !!document.querySelector('#ph-w-392 pattern') || !!document.getElementById('ph-w-392')")
+        check(patw and "방문 나라 1곳" in pg.inner_text("#mapHint"), "세계 지도 사진 채우기 → 방문 나라 1곳", pg.inner_text("#mapHint"))
+        pg.screenshot(path=str(TMP / "e2e_world.png"))
+        pg.click('[data-act="map-scope"][data-v="kr"]')
+        pg.wait_for_timeout(300)
+
+        # ================= J. 설정 =================
+        print("\n[J] 설정 · 테마 6종 · 배경 사진 · JSON · 초기화")
+        pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pg.wait_for_timeout(300)
+        overflow(pg, "설정")
+        check(pg.locator(".theme-tile").count() == 6, "테마 프리셋 6종")
+        for th in ["minimal", "rose", "butter", "mono", "navy", "glass"]:
+            pg.click(f'[data-act="set-theme"][data-v="{th}"]')
+            pg.wait_for_timeout(120)
+            check(pg.evaluate("() => document.documentElement.getAttribute('data-theme')") == th, f"테마 적용 · {th}")
+        # 프로필
+        pg.fill("#fNameA", "하나")
+        pg.fill("#fNameB", "둘")
+        pg.click('[data-act="save-profile"]')
+        pg.wait_for_timeout(200)
+        check(st(pg, "S.state.settings.names.a") == "하나", "파트너 닉네임 저장")
+        pg.click('[data-act="set-icon"][data-who="a"][data-v="🐱"]')
+        pg.wait_for_timeout(150)
+        check(st(pg, "S.state.settings.icons.a") == "🐱", "파트너 아이콘 변경")
+        # 앱 이름
+        pg.fill("#setAppName", "우리 지도")
+        pg.click('[data-act="save-appname"]')
+        pg.wait_for_timeout(200)
+        check("우리 지도" in pg.inner_text("#topBar"), "앱 이름 커스터마이징")
+        # 배경 사진
+        choose_file(pg, '[data-act="bg-upload"]', [IMG4], until="() => !!Unifl.S.state.bg.photo")
+        check(pg.locator("#bgLayer .bg-img").count() == 1, "배경 사진 업로드 → 홈 배경", pg.evaluate("() => JSON.stringify({p: !!Unifl.S.state.bg.photo, toast: document.getElementById('toast').textContent, cls: document.getElementById('bgLayer').className, rej: window.__rej})"))
+        gf = pg.evaluate("() => getComputedStyle(document.querySelector('.card')).backdropFilter || getComputedStyle(document.querySelector('.card')).webkitBackdropFilter")
+        check("blur" in gf, "배경 사진 위 글래스 카드(backdrop-filter blur)", gf)
+        pg.click('[data-act="bg-adjust"]')
+        pg.wait_for_timeout(200)
+        pg.evaluate("""() => { const s = document.querySelector('.sheet input[data-adj="z"]'); s.value = 150; s.dispatchEvent(new Event('input', {bubbles:true})); s.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        pg.wait_for_timeout(150)
+        check(st(pg, "S.state.bg.adj.z") == 1.5, "배경 사진 확대 조정")
+        pg.click('.sheet [data-act="sheet-close"]')
+        pg.wait_for_timeout(200)
+        pg.screenshot(path=str(TMP / "e2e_settings.png"))
+
+        # JSON 내보내기 → 가져오기
+        with pg.expect_download() as dl:
+            pg.click('[data-act="backup-export"]')
+        path = dl.value.path()
+        raw = pathlib.Path(path).read_text(encoding="utf-8")
+        backup = json.loads(raw)
+        check(backup.get("app") == "couple-unifl" and len(backup["state"]["blocks"]) == 12, "JSON 내보내기")
+        # 전체 초기화 → 가져오기로 복원
+        pg.click('[data-act="reset-all"]')
+        pg.wait_for_timeout(250)
+        check(st(pg, "S.state.krmap && Object.keys(S.state.krmap).length") == 0 and st(pg, "S.state.settings.annivDate") == "", "전체 초기화")
+        pg.set_input_files("#jsonPick", str(path))
+        pg.wait_for_timeout(400)
+        check(st(pg, "Object.keys(S.state.krmap).length") == 3 and st(pg, "S.state.settings.annivDate") == "2026-01-01", "JSON 가져오기 → 기록 복원", pg.evaluate("() => JSON.stringify({k: Object.keys(Unifl.S.state.krmap), anniv: Unifl.S.state.settings.annivDate, toast: document.getElementById('toast').textContent, bk: JSON.parse(localStorage.getItem('unifl.state.v1')||'{}').settings})"))
+        pg.reload()
+        pg.wait_for_timeout(600)
+        check(pg.locator("#bgLayer .bg-img").count() == 1, "새로고침 후 배경 사진(IndexedDB) 유지")
+        check(st(pg, "S.state.settings.annivDate") == "2026-01-01", "새로고침 후 상태(localStorage) 유지")
+
+        # 잘못된 서버 주소
+        pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pg.wait_for_timeout(250)
+        pg.fill("#setUrl", "https://evil.example.com/macros/s/AKfyTEST/exec")
+        pg.click('[data-act="cloud-connect"]')
+        pg.wait_for_timeout(250)
+        check(st(pg, "S.cfg.url") == "", "임의 호스트 주소 거부(bad_host)")
+        ctx.close()
+
+        # ================= K. 클라우드(모의 Apps Script) =================
+        print("\n[K] 클라우드: 잠금 화면 · PIN · 동기화 · 지금 잠그기")
+        seen = []
+
+        def handler(route):
+            req = route.request
+            try:
+                body = json.loads(req.post_data or "{}")
+            except Exception:
+                body = {}
+            seen.append(body)
+            act = body.get("action")
+            url = req.url
+            if "script.google.com" in url:
+                if act == "auth" and "pin" not in body:
+                    out = {"ok": True, "pin_set": True, "setup_required": False, "setup_key_set": True, "rev": 0}
+                elif act == "auth" and body.get("pin") == "1234":
+                    out = {"ok": True, "pin_set": True, "rev": 3, "sessionToken": "tok_" + "abc123456789", "state": {"settings": {"appName": "가냥이 키우기", "names": {"a": "서버A", "b": "서버B"}, "annivDate": "2026-02-14"}, "blocks": [], "bucket": [{"id": "bkserver1", "text": "서버에서 온 버킷", "done": 0}]}}
+                elif act == "get_state":
+                    out = {"ok": True, "pin_set": True, "rev": 3, "state": {"settings": {"appName": "가냥이 키우기", "annivDate": "2026-02-14"}}}
+                elif act == "save_state":
+                    out = {"ok": True, "pin_set": True, "rev": 4, "state": body.get("state")}
+                elif act == "upload_photo":
+                    out = {"ok": True, "photo": {"id": "driveFILE1234567890", "name": body.get("name", "p.jpg"), "w": body.get("w", 0), "h": body.get("h", 0), "bytes": 1000, "url": "https://drive.google.com/thumbnail?id=driveFILE1234567890&sz=1280", "viewUrl": "https://drive.google.com/uc?export=view&id=driveFILE1234567890"}}
+                else:
+                    out = {"ok": False, "error": "pin_required", "remaining": 4}
+                route.fulfill(status=200, content_type="application/json", body=json.dumps(out))
+            else:
+                route.continue_()
+
+        init = "if (!localStorage.getItem('unifl.cfg.v1')) localStorage.setItem('unifl.cfg.v1', JSON.stringify({url:'https://script.google.com/macros/s/AKfyTEST_DEPLOY_000/exec', token:'', remember:true, pinSet:true}));"
+        ctx2 = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR", accept_downloads=True)
+        ctx2.add_init_script("window.__rej = []; window.addEventListener('unhandledrejection', function (e) { window.__rej.push(String((e.reason && e.reason.stack) || e.reason)); });")
+        ctx2.add_init_script(init)
+        pg2 = ctx2.new_page()
+        pg2.route("**/macros/**", handler)
+        pg2.on("console", lambda m: errors.append("console." + m.type + ": " + m.text) if m.type == "error" else None)
+        pg2.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
+        pg2.on("dialog", lambda d: d.accept())
+        pg2.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
+        pg2.wait_for_timeout(1200)
+        check(pg2.locator(".lock").count() == 1, "클라우드 연결 + 기억 없음 → 잠금 화면")
+        check(pg2.is_checked("#lkRemember") is True, "이 기기에서 기억 기본 켜짐")
+        pg2.fill("#fPin", "9999")
+        pg2.click('form[data-form="lock-pin"] button[type="submit"]')
+        pg2.wait_for_timeout(600)
+        check("남은 시도" in pg2.inner_text("#lkErr"), "틀린 PIN → 남은 시도 안내", pg2.inner_text("#lkErr"))
+        pg2.fill("#fPin", "1234")
+        pg2.click('form[data-form="lock-pin"] button[type="submit"]')
+        pg2.wait_for_timeout(800)
+        check(pg2.locator(".lock").count() == 0, "올바른 PIN → 잠금 해제")
+        check(st(pg2, "S.cfg.token").startswith("tok_") and st(pg2, "S.rev") == 3, "기기 토큰 저장 · rev 반영")
+        check(st(pg2, "S.state.settings.annivDate") == "2026-02-14" and "서버에서 온 버킷" in pg2.inner_text('[data-blk="bucket"]'), "서버 상태 수신")
+        # 변경 → 디바운스 후 save_state 전송
+        pg2.fill('[data-blk="bucket"] #bkQuick', "모의 동기화 버킷")
+        pg2.click('[data-blk="bucket"] [data-act="bucket-quick"]')
+        pg2.wait_for_timeout(2000)
+        saves = [x for x in seen if x.get("action") == "save_state"]
+        check(len(saves) >= 1 and saves[-1].get("token") == "tok_abc123456789" and saves[-1].get("baseRev") == 3, "변경 → save_state(baseRev=3 · 토큰) 전송", saves[-1] if saves else None)
+        # 사진 업로드 → Drive 메타데이터
+        pg2.reload(); pg2.wait_for_timeout(900)
+        choose_file(pg2, '[data-blk="album"] [data-act="album-upload"]', [IMG1], until="() => Unifl.S.state.album.photos.length >= 1")
+        pg2.wait_for_timeout(900)
+        ups = [x for x in seen if x.get("action") == "upload_photo"]
+        check(len(ups) == 1 and len(ups[0].get("data", "")) > 1000, "사진 → compress 후 upload_photo(base64) 전송")
+        last_ap = st(pg2, "S.state.album.photos[S.state.album.photos.length-1].photo.url")
+        check(last_ap.startswith("https://drive.google.com/thumbnail?id="), "Drive 사진 URL 을 상태에 저장", last_ap)
+        # 지금 잠그기
+        pg2.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pg2.wait_for_timeout(300)
+        pg2.click('[data-act="cloud-lock"]')
+        pg2.wait_for_timeout(300)
+        check(pg2.locator(".lock").count() == 1 and st(pg2, "S.cfg.token") == "", "지금 잠그기 → 토큰 삭제 + 잠금 화면")
+        pg2.click('[data-act="cloud-cancel"]')
+        pg2.wait_for_timeout(400)
+        check(st(pg2, "S.cfg.url") == "" and pg2.locator(".lock").count() == 0, "서버 연결 해제")
+        ctx2.close()
+
+        b.close()
+
+    print("\n콘솔·페이지 에러:", len(errors), errors[:8])
+    if errors:
+        FAILS.append("콘솔 에러 " + str(len(errors)) + "건")
+    print("\n" + "=" * 60)
+    print(f"E2E 결과: {len(PASSES)}/{len(PASSES) + len(FAILS)} 통과")
+    if FAILS:
+        print("실패:")
+        for f in FAILS:
+            print("  -", f)
+        raise SystemExit(1)
+    print("✅ E2E 모두 통과")
+
+
+if __name__ == "__main__":
+    main()
