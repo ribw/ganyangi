@@ -24,6 +24,21 @@ var PropertiesService = {
 var LockService = { getScriptLock: function () { return { waitLock: function () { return true; }, releaseLock: function () {} }; } };
 var ContentService = { MimeType: { JSON: 'json' }, createTextOutput: function (s) { return { text: s, mime: '', setMimeType: function (m) { this.mime = m; return this; } }; } };
 var Logger = { log: function (m) { LOGS.push(m); } };
+var CONSOLE_ERRORS = [];
+var console = { error: function (m) { CONSOLE_ERRORS.push(String(m)); } };
+var UUID_SEQ = 0;
+function mockUuid_() {
+  /* 실제 UUID v4 처럼 32자리 16진수를 매번 다르게 돌려준다 (암호학적 품질은 테스트 대상 아님) */
+  UUID_SEQ++;
+  var hex = '', x = (UUID_SEQ * 2654435761) >>> 0;
+  for (var i = 0; i < 8; i++) {
+    x = (Math.imul(x ^ (x >>> 15), 2246822519) + 3266489917 + i * 97) >>> 0;
+    var part = x.toString(16);
+    while (part.length < 8) part = '0' + part;
+    hex += part.slice(0, 4);
+  }
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-4' + hex.slice(13, 16) + '-a' + hex.slice(17, 20) + '-' + hex.slice(20, 32);
+}
 var Utilities = {
   formatDate: function (d, tz, fmt) {
     var x = new Date(d.getTime() + 9 * 3600 * 1000);
@@ -50,7 +65,7 @@ var Utilities = {
     return out;
   },
   newBlob: function (bytes, mime, name) { return { bytes: bytes, mime: mime, name: name }; },
-  getUuid: function () { return 'uuid-xxxx-xxxx-xxxx'; }
+  getUuid: function () { return mockUuid_(); }
 };
 function b64encode(bytes) {
   var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -281,5 +296,145 @@ t('setupCheck·issueAdminCode 진단 도구', function () {
   var m2 = issueAdminCode();
   yes(m2.indexOf('코드: ') >= 0);
   yes(STORE['ADMIN_CODE'].length === 12 && STORE['ADMIN_CODE'] !== old);
+  STORE['ADMIN_CODE'] = old;
+});
+
+/* ==========================================================================
+ *  v1.0.2 · 커스텀 카테고리 정규화·기록 보존 · 보안 마감
+ * ========================================================================== */
+t('v1.0.2 카테고리 ①: 커스텀 카테고리 생성 + 기록 저장 왕복 유지 (문화·맛집)', function () {
+  var st = {
+    cats: {
+      culture: [{ id: 'movie', name: '영화', icon: '🎬' }, { id: 'cg_pop1234', name: '팝콘 맛집', icon: '🍿' }],
+      food: [{ id: 'cg_yasi5678', name: '야시장', icon: '🍢' }],
+      ledger: null
+    },
+    culture: [{ id: 'cu_custom1', cat: 'cg_pop1234', title: '팝콘 카라멜', date: '2026-12-20', rating: 4.5, review: '달달' }],
+    food: [{ id: 'fo_custom1', cat: 'cg_yasi5678', name: '야시장 꼬치', area: '타이베이', date: '2026-12-21', rating: 5, tags: ['또갈집'] }]
+  };
+  var saved = post({ action: 'save_state', token: TOKEN, state: st });
+  eq(saved.ok, true);
+  yes(saved.state.cats.culture.some(function (c) { return c.id === 'cg_pop1234' && c.name === '팝콘 맛집' && c.icon === '🍿'; }));
+  eq(saved.state.culture.length, 1);
+  eq(saved.state.culture[0].cat, 'cg_pop1234');
+  eq(saved.state.food.length, 1);
+  eq(saved.state.food[0].cat, 'cg_yasi5678');
+  eq(saved.state.cats.ledger.length, 8, 'cats.ledger 없으면 기본 8개');
+  /* 서버에서 다시 읽어도 유지 */
+  var again = post({ action: 'get_state', token: TOKEN }).state;
+  eq(again.culture[0].cat, 'cg_pop1234');
+  eq(again.food[0].cat, 'cg_yasi5678');
+  yes(again.cats.food.some(function (c) { return c.id === 'cg_yasi5678' && c.name === '야시장'; }));
+});
+t('v1.0.2 카테고리 ②: 카테고리 삭제 후 목록에 없는 cat 도 버리지 않고 미분류(\'\')로 보존', function () {
+  var st = {
+    cats: {
+      culture: [{ id: 'movie', name: '영화', icon: '🎬' }],
+      food: [{ id: 'korean', name: '한식', icon: '🍚' }],
+      ledger: []
+    },
+    culture: [
+      { id: 'cu_unclass1', cat: 'cg_deleted1', title: '지워진 카테고리 기록', date: '2026-12-22' },
+      { id: 'cu_empty1', cat: '', title: '원래 미분류', date: '2026-12-23' },
+      { id: 'cu_ok1', cat: 'movie', title: '영화 기록', date: '2026-12-24' }
+    ],
+    food: [
+      { id: 'fo_unclass1', cat: 'cg_deleted2', name: '사라진 맛집 카테고리', date: '2026-12-22' },
+      { id: 'fo_ok1', cat: 'korean', name: '한식집', date: '2026-12-24' }
+    ]
+  };
+  var saved = post({ action: 'save_state', token: TOKEN, state: st });
+  eq(saved.ok, true);
+  eq(saved.state.culture.length, 3, '기록을 버리지 않는다');
+  var gone = saved.state.culture.filter(function (r) { return r.id === 'cu_unclass1'; })[0];
+  yes(!!gone, '지워진 카테고리 기록 보존'); eq(gone.cat, '');
+  eq(saved.state.culture.filter(function (r) { return r.id === 'cu_empty1'; })[0].cat, '');
+  eq(saved.state.culture.filter(function (r) { return r.id === 'cu_ok1'; })[0].cat, 'movie');
+  eq(saved.state.food.length, 2);
+  eq(saved.state.food.filter(function (r) { return r.id === 'fo_unclass1'; })[0].cat, '');
+  eq(saved.state.food.filter(function (r) { return r.id === 'fo_ok1'; })[0].cat, 'korean');
+  eq(saved.state.cats.ledger.length, 0, '빈 배열은 0개 유지');
+  var again = post({ action: 'get_state', token: TOKEN }).state;
+  eq(again.culture.length, 3);
+  eq(again.culture.filter(function (r) { return r.id === 'cu_unclass1'; })[0].cat, '');
+});
+t('v1.0.2 카테고리 ③: 가계부 커스텀 카테고리 보존 · 없는 카테고리는 기타가 아니라 미분류(\'\')', function () {
+  var st = {
+    cats: { culture: null, food: null, ledger: [{ id: 'food', icon: '🍽️', name: '식사' }, { id: 'cg_park1234', name: '주차', icon: '🚗' }] },
+    ledger: { groups: [{ id: 'lg_test1', title: '주말 데이트', date: '2026-12-20', items: [
+      { id: 'it_custom1', title: '공영주차장', amount: 3000, payer: 'a', cat: 'cg_park1234', date: '2026-12-20' },
+      { id: 'it_gone1', title: '사라진 카테고리', amount: 5000, payer: 'b', cat: 'cg_deleted9', date: '2026-12-20' },
+      { id: 'it_etc0', title: '기타 지출', amount: 1000, payer: 'both', cat: 'food', date: '2026-12-20' },
+      { id: 'it_none0', title: '카테고리 없음', amount: 2000, payer: 'a', cat: '', date: '2026-12-20' }
+    ] }] }
+  };
+  var saved = post({ action: 'save_state', token: TOKEN, state: st });
+  eq(saved.ok, true);
+  yes(saved.state.cats.ledger.some(function (c) { return c.id === 'cg_park1234' && c.name === '주차' && c.icon === '🚗'; }));
+  function it(title) { return saved.state.ledger.groups[0].items.filter(function (i) { return i.title === title; })[0]; }
+  eq(it('공영주차장').cat, 'cg_park1234', '커스텀 가계부 카테고리 보존');
+  eq(it('사라진 카테고리').cat, '', '없는 id → 미분류(기타로 뭉개지 않음)');
+  eq(it('기타 지출').cat, 'food');
+  eq(it('카테고리 없음').cat, '');
+  var again = post({ action: 'get_state', token: TOKEN }).state;
+  eq(again.ledger.groups[0].items.filter(function (i) { return i.title === '공영주차장'; })[0].cat, 'cg_park1234');
+});
+t('v1.0.2 카테고리 ④: 한도·이름 정리 · 잘못된 id 거부 · 기본값', function () {
+  var many = [];
+  for (var i = 0; i < 60; i++) many.push({ id: 'cg_' + ('000' + i).slice(-3) + 'abcdef', name: '카테고리' + i, icon: '🏷️' });
+  var n = normalizeState_({ cats: { culture: many, food: [], ledger: null } });
+  eq(n.cats.culture.length, 40, '최대 40개');
+  eq(n.cats.food.length, 0, '빈 배열은 0개 유지');
+  eq(n.cats.ledger.length, 8, '없으면 기본 8개');
+  var bad = normalizeState_({ cats: { culture: [
+    { id: 'x', name: '짧은id' }, { id: 'cg_ok1234', name: '  열 두 글 자 이 상   이름입니다   ', icon: '🍿🍿🍿' },
+    { id: 'cg_dup1234', name: '중복' }, { id: 'cg_dup1234', name: '중복2' }
+  ] } });
+  eq(bad.cats.culture.length, 2, '잘못된 id·중복 id 제거');
+  eq(bad.cats.culture[0].name.length, 12, '이름 12자 제한');
+  eq(bad.cats.culture[1].name, '중복');
+  eq(bad.cats.culture[0].icon, '🍿🍿', '이모지 2코드포인트');
+  var def = normalizeState_({});
+  eq(def.cats.culture.length, 3); eq(def.cats.food[0].name, '양식/기타'); eq(def.cats.ledger[7].id, 'etc');
+  eq(def.cats.culture.map(function (c) { return c.id; }).join(','), 'movie,exhibit,escape', '기본 문화 카테고리 = 클라이언트와 동일');
+});
+t('v1.0.2 보안: 서버 오류 응답은 내부 err.message 를 노출하지 않고 console.error 에만 기록', function () {
+  CONSOLE_ERRORS.length = 0;
+  var r = errorBody_(new Error('secret_internal_detail_12345'));
+  eq(r.ok, false); eq(r.error, 'server_error');
+  eq(r.message, '서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.');
+  yes(r.message.indexOf('secret_internal_detail_12345') < 0, '내부 문구가 응답에 없다');
+  yes(CONSOLE_ERRORS.length === 1 && CONSOLE_ERRORS[0].indexOf('secret_internal_detail_12345') >= 0, '서버 로그에는 원문 기록');
+  var r2 = errorBody_(new Error('state_corrupted: raw pointer detail'));
+  eq(r2.error, 'state_corrupted');
+  eq(r2.message, '저장된 기록을 읽지 못했습니다. JSON 백업이 있으면 복원해 주세요.');
+  yes(r2.message.indexOf('raw pointer detail') < 0);
+  /* doPost 안에서 예외가 나도 원문이 새지 않는다 */
+  CONSOLE_ERRORS.length = 0;
+  var orig = loadState_;
+  try {
+    loadState_ = function () { throw new Error('boom_internal_stack_98765'); };
+    var res = post({ action: 'get_state', token: TOKEN });
+    eq(res.ok, false); eq(res.error, 'server_error');
+    yes(JSON.stringify(res).indexOf('boom_internal_stack_98765') < 0, 'doPost 응답에 내부 오류 원문 없음');
+    yes(CONSOLE_ERRORS.length >= 1 && CONSOLE_ERRORS[0].indexOf('boom_internal_stack_98765') >= 0);
+  } finally { loadState_ = orig; }
+});
+t('v1.0.2 보안: issueAdminCode 는 Utilities.getUuid 기반 난수 · Math.random 미사용', function () {
+  var old = STORE['ADMIN_CODE'];
+  CONSOLE_ERRORS.length = 0;
+  var m1 = issueAdminCode();
+  var k1 = STORE['ADMIN_CODE'];
+  var m2 = issueAdminCode();
+  var k2 = STORE['ADMIN_CODE'];
+  yes(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{12}$/.test(k1), '허용 문자표 12자: ' + k1);
+  yes(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{12}$/.test(k2));
+  yes(k1 !== k2, '두 번 실행하면 서로 다른 코드');
+  yes(m1.indexOf(k1) >= 0 && m2.indexOf(k2) >= 0);
+  yes(String(issueAdminCode).indexOf('Math.random') < 0 && String(secureKey_).indexOf('Math.random') < 0, 'Math.random 미사용');
+  yes(String(secureKey_).indexOf('getUuid') >= 0, 'Utilities.getUuid 사용');
+  var tk = issueToken_();
+  yes(tk.length >= 24, '토큰 길이 충분');
+  yes(String(issueToken_).indexOf('Math.random') < 0, '토큰 발급도 Math.random 미사용');
   STORE['ADMIN_CODE'] = old;
 });

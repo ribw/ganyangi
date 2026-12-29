@@ -165,7 +165,7 @@ def main():
     purposes = {(i.get("sizes"), i.get("purpose")) for i in manifest.get("icons", [])}
     check(("512x512", "any") in purposes and ("512x512", "maskable") in purposes, "manifest any + maskable 512 아이콘")
     check("<title>가냥이 키우기</title>" in html, "<title> 가냥이 키우기")
-    check("unifl-v1.0.1" in sw, "sw.js 캐시 이름 unifl-v1.0.1")
+    check("unifl-v1.0.2" in sw, "sw.js 캐시 이름 unifl-v1.0.2")
     for asset in ["index.html", "manifest.json", "data/kr-sigungu.js", "data/world-countries.js", "icon-512-maskable.png"]:
         check(asset in sw, f"sw.js 프리캐시에 {asset}")
     check("cache.match" in sw and "fetch(req)" in sw, "sw.js 캐시 우선 + 백그라운드 갱신")
@@ -233,7 +233,7 @@ def main():
     check(bool(r21070) and r21070[0]["n"] == "남구", "부산 21070 남구는 그대로")
 
     # 4-4-2. v1.0.1 UI/테마 정적 검사
-    check("var VERSION = '1.0.1'" in html, "Core VERSION = 1.0.1")
+    check("var VERSION = '1.0.2'" in html, "Core VERSION = 1.0.2")
     check('name="color-scheme" content="only light"' in html, "Chrome 자동 다크(강제 다크) 차단 meta color-scheme")
     check(".map-prov {" in html and ".map-prov-label" in html and ".map-cont-label" in html, "지도 시·도 외곽선·대륙/시·도 라벨 CSS")
     check("map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .9" in html, "지도 경계선 선명한 stroke-width·색 변수")
@@ -267,6 +267,35 @@ def main():
     check("checkWebAppUrl" in html and "bad_host" in html, "checkWebAppUrl 호스트 허용목록")
     check("Core.redactDiag" in html or "redactDiag" in html, "진단 문자열 비밀값 가림")
     check("Core.esc(" in html, "모든 사용자 입력 HTML 이스케이프")
+
+    # 4-7. v1.0.2 · 비서단 QA 반영 정적 검사
+    readme = read(ROOT / "README.md")
+    regions_phrase = "251개 지도 구역(폴리곤, 일반구 포함 · 2013 kostat 기준, 인천 23030 미추홀구 교정)"
+    check("aria-pressed" in html and html.count("aria-pressed") >= 25, f"토글 버튼 aria-pressed ({html.count('aria-pressed')}건)")
+    check('class="theme-tile' in html and 'aria-pressed="' in html and "set-theme" in html, "테마 선택 버튼 aria-pressed")
+    check('class="cal-btn" data-act="cal-day"' in html and "calDayAria(" in html, "큰 달력 td 내부 실제 <button> + 날짜·일정 요약 aria-label + aria-pressed")
+    check('class="cal-btn" data-act="diary-day"' in html, "일기 달력 날짜도 실제 <button>")
+    check("[role=\"button\"][data-act]" in html and "ev.key === 'Enter'" in html and "ev.key === ' '" in html, "role=button(습관 날짜) Enter/Space 키보드 활성화")
+    check("data-visited=" in html and "'방문' : '미방문'" in html and "지도에서 열기" in html, "지도 지역/나라 검색 목록 항목 방문 여부 표시 + aria-label")
+    check("오프라인이라 잠금을 풀 수 없어요" in html and "lock-retry" in html, "오프라인 잠금 안내 + 다시 시도 버튼")
+    check("unlocked: false" in html, "S.unlocked 초기값 안전화(false)")
+    check("Core.shouldRelock(S._hiddenAt)" in html and "visibilitychange" in html, "visibilitychange 복귀 시 shouldRelock 자동 재잠금 연결")
+    check("lockedNow()" in html and "S.unlocked = false" in html, "pinSet 기기 부팅 즉시 잠금 · 서버 확인 전 홈 미표시")
+    check("delete_photo" in html and "sweepUnusedPhotos" in html and "deletePhotoBlob" in html, "사진 삭제: IndexedDB(deletePhotoBlob) + 서버 delete_photo 연결")
+    check("backfillPhotos" in html and "function backfillPhotos()" in html, "체험 모드 사진 → 클라우드 연결 후 자동 백필")
+    check("driveIdFromUrl((meta" in html, "사진 메타 url→Drive 파일 id 추출 후 delete_photo 호출")
+    check("DEFAULT_CATS_" in gs and "normalizeCatList_" in gs and "hasCat_" in gs, "apps_script.gs: state.cats 정규화(클라이언트 Core 와 같은 규칙)")
+    check("CULTURE_CATS_.indexOf" not in gs and "FOOD_CATS_.indexOf" not in gs and "LEDGER_CATS_.indexOf" not in gs, "apps_script.gs: 고정 화이트리스트로 기록을 버리지 않음")
+    check("미분류" in gs and "cat: ccat" in gs and "cat: fcat" in gs, "apps_script.gs: 없는 cat → 기록 보존·미분류(\"\")")
+    seg_admin = gs[gs.index("function issueAdminCode"):gs.index("function resetPinLock")]
+    seg_key = gs[gs.index("function secureKey_"):gs.index("function resetPinLock")]
+    check("Math.random" not in seg_admin and "Math.random" not in seg_key and "getUuid" in seg_key, "issueAdminCode: Utilities.getUuid 기반 난수(Math.random 미사용)")
+    check("서버 오류가 발생했어요" in gs and "console.error('unifl_server_error" in gs and "JSON 백업이 있으면 복원해 주세요" in gs, "errorBody_: 내부 err.message 대신 안전한 일반 메시지 + console.error 기록")
+    check(regions_phrase in readme, "README: 251개 지도 구역(폴리곤, 일반구 포함 · 2013 kostat 기준, 인천 23030 미추홀구 교정) 문구 정확화")
+    check(regions_phrase in kr, "kr-sigungu.js 주석: 251개 지도 구역 문구 정확화")
+    check("'링크 있는 누구나(보기)'" in readme or "링크 있는 누구나" in readme, "README: 사진 Drive '링크 있는 누구나(보기)' 공유 경계 명시")
+    check("메타데이터만" in readme and "사진 원본" in readme, "README: JSON 내보내기는 메타데이터만(사진 원본 없음) 명시")
+    check("평문" in readme and "localStorage" in readme, "README: 기기 토큰 localStorage 평문 저장 한계 명시")
 
     for cond, label in checks:
         print(("  ✓ " if cond else "  ✗ ") + label)

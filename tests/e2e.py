@@ -783,16 +783,25 @@ def main():
         raw = pathlib.Path(path).read_text(encoding="utf-8")
         backup = json.loads(raw)
         check(backup.get("app") == "couple-unifl" and len(backup["state"]["blocks"]) == 12, "JSON 내보내기")
-        # 전체 초기화 → 가져오기로 복원
-        pg.click('[data-act="reset-all"]')
-        pg.wait_for_timeout(250)
-        check(st(pg, "S.state.krmap && Object.keys(S.state.krmap).length") == 0 and st(pg, "S.state.settings.annivDate") == "", "전체 초기화")
-        pg.set_input_files("#jsonPick", str(path))
-        pg.wait_for_timeout(400)
-        check(st(pg, "Object.keys(S.state.krmap).length") == 3 and st(pg, "S.state.settings.annivDate") == "2026-01-01", "JSON 가져오기 → 기록 복원", pg.evaluate("() => JSON.stringify({k: Object.keys(Unifl.S.state.krmap), anniv: Unifl.S.state.settings.annivDate, toast: document.getElementById('toast').textContent, bk: JSON.parse(localStorage.getItem('unifl.state.v1')||'{}').settings})"))
+        check("data:image" not in raw and "base64" not in raw, "JSON 내보내기는 메타데이터만(사진 원본 base64 없음)")
+        # 새로고침 후 배경 사진(IndexedDB) 유지 확인
         pg.reload()
         pg.wait_for_timeout(600)
         check(pg.locator("#bgLayer .bg-img").count() == 1, "새로고침 후 배경 사진(IndexedDB) 유지")
+        pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pg.wait_for_timeout(250)
+        # 전체 초기화 → 사진 원본 정리 → 가져오기로 기록(메타데이터) 복원
+        pg.click('[data-act="reset-all"]')
+        pg.wait_for_timeout(600)
+        check(st(pg, "S.state.krmap && Object.keys(S.state.krmap).length") == 0 and st(pg, "S.state.settings.annivDate") == "", "전체 초기화")
+        idb_left = pg.evaluate("() => new Promise(res => { const rq = indexedDB.open('unifl-photos', 1); rq.onsuccess = () => { const g = rq.result.transaction('photos','readonly').objectStore('photos').getAllKeys(); g.onsuccess = () => res(g.result.length); g.onerror = () => res(-1); }; rq.onerror = () => res(-1); })")
+        check(idb_left == 0, "전체 초기화 → 참조 안 되는 IndexedDB 사진 blob 정리", idb_left)
+        pg.set_input_files("#jsonPick", str(path))
+        pg.wait_for_timeout(400)
+        check(st(pg, "Object.keys(S.state.krmap).length") == 3 and st(pg, "S.state.settings.annivDate") == "2026-01-01", "JSON 가져오기 → 기록 복원", pg.evaluate("() => JSON.stringify({k: Object.keys(Unifl.S.state.krmap), anniv: Unifl.S.state.settings.annivDate, toast: document.getElementById('toast').textContent, bk: JSON.parse(localStorage.getItem('unifl.state.v1')||'{}').settings})"))
+        check(st(pg, "!!S.state.bg.photo") is True and pg.locator("#bgLayer .bg-img").count() == 0, "JSON 백업은 사진 메타데이터만 복원(원본은 IndexedDB·Drive — 초기화 때 정리됨)")
+        pg.reload()
+        pg.wait_for_timeout(600)
         check(st(pg, "S.state.settings.annivDate") == "2026-01-01", "새로고침 후 상태(localStorage) 유지")
 
         # 잘못된 서버 주소
@@ -963,6 +972,334 @@ def main():
         cap2 = pgL.inner_text('[data-blk="calendar"] .cal-photo')
         check(pgL.locator('[data-blk="calendar"] .cal-photo img').count() == 1 and "12.12" in cap2, "오늘 이전 가장 최근 '우리' 사진(12.12)이 홈 카드에 자동 표시", cap2)
         ctxL.close()
+
+        # ================= M. v1.0.2: 오프라인 잠금 · 다시 시도 · 3분 자동 재잠금 =================
+        print("\n[M] v1.0.2 오프라인 잠금 · 다시 시도 · 3분 자동 재잠금")
+        m_offline = {"block": True}
+        m_state = {"settings": {"appName": "가냥이 키우기", "names": {"a": "서버A", "b": "서버B"}}, "updated_at": "2026-12-29T10:00:00.000Z",
+                   "bucket": [{"id": "bkm1", "text": "오프라인 잠금 테스트", "done": 0}]}
+
+        def handlerM(route):
+            req = route.request
+            if m_offline["block"]:
+                route.abort("internetdisconnected")
+                return
+            try:
+                body = json.loads(req.post_data or "{}")
+            except Exception:
+                body = {}
+            act = body.get("action")
+            if act == "auth" and "pin" not in body:
+                out = {"ok": True, "pin_set": True, "setup_required": False, "setup_key_set": True, "rev": 2}
+            elif act == "auth" and body.get("pin") == "1234":
+                out = {"ok": True, "pin_set": True, "rev": 2, "sessionToken": "tok_" + "m1234567890", "state": m_state}
+            elif act == "get_state":
+                out = {"ok": True, "pin_set": True, "rev": 2, "state": m_state}
+            elif act == "save_state":
+                out = {"ok": True, "pin_set": True, "rev": 3, "state": body.get("state")}
+            else:
+                out = {"ok": False, "error": "pin_required", "remaining": 4}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(out))
+
+        ctxM = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR")
+        ctxM.add_init_script("window.__rej = []; window.addEventListener('unhandledrejection', function (e) { window.__rej.push(String((e.reason && e.reason.stack) || e.reason)); });")
+        ctxM.add_init_script("if (!localStorage.getItem('unifl.cfg.v1')) localStorage.setItem('unifl.cfg.v1', JSON.stringify({url:'https://script.google.com/macros/s/AKfyTEST_DEPLOY_M/exec', token:'', remember:true, pinSet:true}));")
+        pgM = ctxM.new_page()
+        m_cons = []
+        pgM.on("console", lambda m: m_cons.append(m.text) if m.type == "error" else None)
+        pgM.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
+        pgM.on("dialog", lambda d: d.accept())
+        pgM.route("**/macros/**", handlerM)
+        pgM.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
+        pgM.wait_for_timeout(900)
+        check(pgM.locator(".lock").count() == 1, "오프라인 부팅: pinSet 기기 잠금 화면 즉시 표시", pgM.locator(".lock").count())
+        check("오프라인이라 잠금을 풀 수 없어요" in pgM.inner_text("#lockRoot"), "오프라인 잠금 안내 문구", pgM.inner_text("#lockRoot")[:120])
+        check(pgM.locator('[data-act="lock-retry"]').count() == 1, "오프라인 잠금 화면에 '다시 시도' 버튼")
+        check(pgM.locator("[data-blk]").count() == 0 and st(pgM, "S.unlocked") is False, "서버 확인 전에는 홈 12블록을 열지 않는다(unlocked=false)")
+        check(st(pgM, "!!(S.lock && S.lock.offline)") is True, "잠금 상태 offline=true")
+        m_offline["block"] = False
+        pgM.click('[data-act="lock-retry"]')
+        pgM.wait_for_timeout(700)
+        check(pgM.locator('form[data-form="lock-pin"]').count() == 1 and st(pgM, "S.unlocked") is False, "다시 시도 → PIN 입력 화면(아직 잠김)")
+        pgM.fill("#fPin", "1234")
+        pgM.click('form[data-form="lock-pin"] button[type="submit"]')
+        pgM.wait_for_timeout(900)
+        check(pgM.locator(".lock").count() == 0 and pgM.locator("[data-blk]").count() == 12, "PIN 입력 → 잠금 해제 · 홈 12블록", pgM.locator("[data-blk]").count())
+        check(st(pgM, "S.unlocked") is True and st(pgM, "S.cfg.token").startswith("tok_"), "잠금 해제 시 기기 토큰 저장 · unlocked=true")
+        check("오프라인 잠금 테스트" in pgM.inner_text('[data-blk="bucket"]'), "서버 상태 수신 후 홈 카드 표시")
+        pgM.evaluate("""() => {
+          window.__hid = true;
+          try { Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hid }); } catch (e) {}
+          document.dispatchEvent(new Event('visibilitychange'));
+          Unifl.S._hiddenAt = Date.now() - 4 * 60 * 1000;
+          window.__hid = false;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        pgM.wait_for_timeout(400)
+        check(pgM.locator(".lock").count() == 1 and st(pgM, "S.unlocked") is False, "visibilitychange 4분 경과 복귀 → 자동 재잠금(shouldRelock)")
+        check(st(pgM, "S.cfg.token") == "" and st(pgM, "S.lock.remember") is True, "자동 재잠금 → 기기 토큰 삭제(다시 PIN 필요)")
+        check(pgM.locator("[data-blk]").count() == 0, "재잠금 후 홈 블록 숨김")
+        check("다시 잠겼어요" in pgM.inner_text("#lockRoot"), "재잠금 안내 문구", pgM.inner_text("#lockRoot")[:120])
+        pgM.fill("#fPin", "1234")
+        pgM.click('form[data-form="lock-pin"] button[type="submit"]')
+        pgM.wait_for_timeout(800)
+        check(st(pgM, "S.unlocked") is True and pgM.locator(".lock").count() == 0, "재잠금 후 PIN 다시 입력 → 잠금 해제")
+        pgM.evaluate("""() => {
+          window.__hid = true;
+          document.dispatchEvent(new Event('visibilitychange'));
+          Unifl.S._hiddenAt = Date.now() - 30 * 1000;
+          window.__hid = false;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        pgM.wait_for_timeout(400)
+        check(pgM.locator(".lock").count() == 0 and st(pgM, "S.unlocked") is True, "30초 이탈 복귀는 재잠금 안 함")
+        m_bad_console = [c for c in m_cons if "Failed to load resource" not in c and "net::ERR" not in c]
+        check(len(m_bad_console) == 0, "오프라인 잠금 중 스크립트 콘솔 에러 0(네트워크 실패 로그 제외)", m_bad_console[:3])
+        ctxM.close()
+
+        # ================= N. v1.0.2: 사진 삭제(IndexedDB · delete_photo) · 체험 모드 사진 백필 =================
+        print("\n[N] v1.0.2 사진 삭제(IndexedDB · delete_photo) · 체험 모드 사진 백필")
+
+        def idb_has(pgx, pid):
+            return pgx.evaluate("""(id) => new Promise(res => { const rq = indexedDB.open('unifl-photos', 1); rq.onsuccess = () => { try { const g = rq.result.transaction('photos','readonly').objectStore('photos').get(id); g.onsuccess = () => res(!!g.result); g.onerror = () => res(false); } catch (e) { res(false); } }; rq.onerror = () => res(false); })""", pid)
+
+        ctxN, pgN = new_page(b, errors)
+        choose_file(pgN, '[data-blk="album"] [data-act="album-upload"]', [IMG1], until="() => Unifl.S.state.album.photos.length >= 1")
+        alb_ph = st(pgN, "S.state.album.photos[0].photo.id")
+        check(idb_has(pgN, alb_ph) is True, "체험 모드: 사진 올리기 → IndexedDB blob 저장")
+        choose_file(pgN, '[data-blk="calendar"] [data-act="cal-photo-add"]', [IMG2], until="() => Unifl.S.state.events.length >= 1 && !!Unifl.S.state.events[0].photo")
+        ev_ph = st(pgN, "S.state.events[0].photo.id")
+        check(idb_has(pgN, ev_ph) is True, "캘린더 사진 → IndexedDB blob 저장")
+        pgN.click('[data-blk="calendar"] .chead')
+        pgN.wait_for_timeout(300)
+        pgN.click('.day-item.ev [data-act="event-photo-del"]')
+        pgN.wait_for_timeout(700)
+        check(st(pgN, "!S.state.events[0].photo") is True and idb_has(pgN, ev_ph) is False, "사진 삭제(일정) → 참조 안 되는 IndexedDB blob 삭제(PhotoStore.del)")
+        check(idb_has(pgN, alb_ph) is True, "다른 블록에서 아직 참조하는 사진 blob 은 유지")
+        pgN.click('[data-act="detail-back"]')
+        pgN.wait_for_timeout(250)
+        pgN.click('#tabBar [data-act="go-tab"][data-v="map"]')
+        pgN.wait_for_timeout(400)
+        pgN.click('[data-act="map-search"]')
+        pgN.wait_for_timeout(300)
+        pgN.fill('#srchInput', "경주")
+        pgN.wait_for_timeout(250)
+        pgN.locator('#srchList [data-act="ms-pick"]').first.click()
+        pgN.wait_for_timeout(500)
+        choose_file(pgN, '.region-card [data-act="rc-photo"]', [IMG3], until="() => !!(Unifl.S.state.krmap['37020'] && Unifl.S.state.krmap['37020'].photo)")
+        reg_ph = st(pgN, "S.state.krmap['37020'].photo.id")
+        pgN.click('.region-card [data-act="rc-unphoto"]')
+        pgN.wait_for_timeout(700)
+        check(st(pgN, "!S.state.krmap['37020']") is True and idb_has(pgN, reg_ph) is False, "사진 삭제(지도 대표 사진) → IndexedDB blob 삭제 · 빈 지역 기록 정리")
+        ctxN.close()
+
+        # ---- N2: 체험 모드 → 첫 PIN 연결 → 로컬 기록 유지 · 사진 백필 · delete_photo ----
+        n_seen = []
+        n_counter = {"rev": 0, "up": 0}
+
+        def handlerN2(route):
+            req = route.request
+            try:
+                body = json.loads(req.post_data or "{}")
+            except Exception:
+                body = {}
+            n_seen.append(body)
+            act = body.get("action")
+            if act == "auth" and "pin" not in body:
+                out = {"ok": True, "pin_set": False, "setup_required": True, "setup_key_set": True, "rev": 0}
+            elif act == "set_pin":
+                out = {"ok": True, "pin_set": True, "rev": 0, "sessionToken": "tok_" + "setup1234567",
+                       "state": {"settings": {"appName": "가냥이 키우기"}, "blocks": [], "updated_at": ""}}
+            elif act == "upload_photo":
+                n_counter["up"] += 1
+                fid = "driveUP" + ("0000000000" + str(n_counter["up"]))[-10:]
+                out = {"ok": True, "photo": {"id": fid, "name": body.get("name", "p.jpg"), "w": body.get("w", 0), "h": body.get("h", 0), "bytes": 1000,
+                                             "url": "https://drive.google.com/thumbnail?id=" + fid + "&sz=1280", "viewUrl": "https://drive.google.com/uc?export=view&id=" + fid}}
+            elif act == "save_state":
+                n_counter["rev"] += 1
+                out = {"ok": True, "pin_set": True, "rev": n_counter["rev"], "state": body.get("state")}
+            elif act == "delete_photo":
+                out = {"ok": True, "deleted": body.get("fileId")}
+            elif act == "get_state":
+                out = {"ok": True, "pin_set": True, "rev": n_counter["rev"], "state": {"settings": {"appName": "가냥이 키우기"}, "updated_at": "2026-12-29T10:00:00.000Z"}}
+            else:
+                out = {"ok": True}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(out))
+
+        ctxN2, pgN2 = new_page(b, errors)
+        choose_file(pgN2, '[data-blk="album"] [data-act="album-upload"]', [IMG1], until="() => Unifl.S.state.album.photos.length >= 1")
+        pgN2.fill('[data-blk="bucket"] #bkQuick', "체험 모드 버킷")
+        pgN2.click('[data-blk="bucket"] [data-act="bucket-quick"]')
+        pgN2.wait_for_timeout(250)
+        backfill_ph = st(pgN2, "S.state.album.photos[0].photo.id")
+        check(st(pgN2, "S.state.album.photos[0].photo.url") == "" and idb_has(pgN2, backfill_ph) is True, "체험 모드 사진: Drive url 없음 · IndexedDB 에만 저장")
+        pgN2.route("**/macros/**", handlerN2)
+        pgN2.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pgN2.wait_for_timeout(250)
+        pgN2.fill("#setUrl", "https://script.google.com/macros/s/AKfyTEST_DEPLOY_B/exec")
+        pgN2.click('[data-act="cloud-connect"]')
+        pgN2.wait_for_timeout(700)
+        check(pgN2.locator('form[data-form="lock-setup"]').count() == 1, "체험 모드 → 클라우드 연결 → 첫 PIN 설정 화면")
+        pgN2.fill("#fAdmin", "ABCD2345WXYZ")
+        pgN2.fill("#fPin", "1234")
+        pgN2.fill("#fPin2", "1234")
+        pgN2.click('form[data-form="lock-setup"] button[type="submit"]')
+        pgN2.wait_for_timeout(1800)
+        check(pgN2.locator(".lock").count() == 0 and st(pgN2, "S.unlocked") is True, "첫 PIN 설정 → 잠금 해제")
+        check("체험 모드 버킷" in st(pgN2, "JSON.stringify(S.state.bucket)") and st(pgN2, "S.state.album.photos.length") >= 1, "빈 새 서버 → 체험 모드 기록 유지(서버 기본값으로 덮지 않음)")
+        ups = [x for x in n_seen if x.get("action") == "upload_photo"]
+        check(len(ups) == 1, "클라우드 연결 후 체험 모드 사진 자동 백필(upload_photo)", len(ups))
+        bf_url = st(pgN2, "S.state.album.photos[0].photo.url")
+        check(isinstance(bf_url, str) and bf_url.startswith("https://drive.google.com/thumbnail?id=driveUP"), "백필 → 상태 사진 메타에 Drive url 채움", bf_url)
+        saves = [x for x in n_seen if x.get("action") == "save_state"]
+        check(len(saves) >= 1 and saves[-1]["state"]["album"]["photos"][0]["photo"]["url"].startswith("https://drive.google.com/thumbnail?id=driveUP"), "백필 후 상태 push(save_state)에 Drive url 포함", len(saves))
+        pgN2.click('#tabBar [data-act="go-tab"][data-v="home"]')
+        pgN2.wait_for_timeout(250)
+        check(pgN2.locator("[data-blk]").count() == 12 and "체험 모드 버킷" in pgN2.inner_text('[data-blk="bucket"]'), "잠금 해제 후 홈 12블록 · 체험 모드 버킷 카드 표시")
+        choose_file(pgN2, '[data-blk="calendar"] [data-act="cal-photo-add"]', [IMG2], until="() => Unifl.S.state.events.length >= 1 && !!Unifl.S.state.events[0].photo && !!Unifl.S.state.events[0].photo.url")
+        ev_ph2 = st(pgN2, "S.state.events[0].photo.id")
+        ev_drive = st(pgN2, "S.state.events[0].photo.url")
+        check("driveUP" in ev_drive, "클라우드 연결 상태 사진 업로드 → Drive url", ev_drive)
+        pgN2.click('[data-blk="calendar"] .chead')
+        pgN2.wait_for_timeout(300)
+        pgN2.click('.day-item.ev [data-act="event-photo-del"]')
+        pgN2.wait_for_timeout(900)
+        dels = [x for x in n_seen if x.get("action") == "delete_photo"]
+        want_fid = "driveUP" + ("0000000000" + "2")[-10:]
+        check(len(dels) == 1 and dels[0].get("fileId") == want_fid, "사진 삭제 → 서버 delete_photo(Drive fileId) 호출", dels)
+        check(idb_has(pgN2, ev_ph2) is False, "사진 삭제 → IndexedDB blob 도 삭제")
+        check(idb_has(pgN2, backfill_ph) is True and str(st(pgN2, "S.state.album.photos[0].photo.url")).startswith("https://drive.google.com/thumbnail?id=driveUP"), "앨범 사진은 참조 중이라 유지")
+        ctxN2.close()
+
+        # ================= O. v1.0.2: 접근성 (aria-pressed · 달력 버튼 · 키보드 · 검색 방문 표시) =================
+        print("\n[O] v1.0.2 접근성: aria-pressed · 달력 <button> · 습관 Enter/Space · 검색 목록 방문 표시")
+        ctxO, pgO = new_page(b, errors)
+
+        def ap(sel, attr="aria-pressed"):
+            return pgO.locator(sel).first.get_attribute(attr)
+
+        pgO.click('#tabBar [data-act="go-tab"][data-v="settings"]')
+        pgO.wait_for_timeout(300)
+        check(ap('[data-act="set-theme"][data-v="glass"]') == "true" and ap('[data-act="set-theme"][data-v="navy"]') == "false", "테마 타일 aria-pressed: 선택된 테마만 true")
+        pgO.click('[data-act="set-theme"][data-v="navy"]')
+        pgO.wait_for_timeout(250)
+        check(ap('[data-act="set-theme"][data-v="navy"]') == "true" and ap('[data-act="set-theme"][data-v="glass"]') == "false", "테마 변경 → aria-pressed 갱신")
+        check(ap('[data-act="set-me"][data-v="a"]') == "true" and ap('[data-act="set-me"][data-v="b"]') == "false", "이 기기 사용자 버튼 aria-pressed")
+        check(pgO.locator('[data-act="set-icon"][aria-pressed="true"]').count() == 2, "파트너 아이콘 선택 버튼 aria-pressed(현재 아이콘 2개)")
+        pgO.click('[data-act="set-theme"][data-v="glass"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('#tabBar [data-act="go-tab"][data-v="home"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('[data-blk="calendar"] .chead')
+        pgO.wait_for_timeout(300)
+        n_btn = pgO.locator('.big-cal td button.cal-btn[data-act="cal-day"]').count()
+        n_td = pgO.locator('.big-cal td[data-act="cal-day"]').count()
+        check(n_btn == 31 and n_td == 0, "큰 달력 날짜 셀: td 내부 실제 <button> 31개 (td 직접 클릭 0)", (n_btn, n_td))
+        b_today = pgO.locator('.big-cal button.cal-btn[data-ymd="2026-12-29"]')
+        check(b_today.get_attribute("aria-label") == "2026년 12월 29일 화요일, 일정 없음" and b_today.get_attribute("aria-pressed") == "true" and b_today.get_attribute("aria-current") == "date", "달력 오늘 버튼: aria-label(날짜+일정 없음)·aria-pressed=true·aria-current=date", b_today.get_attribute("aria-label"))
+        pgO.click('.big-cal button.cal-btn[data-ymd="2026-12-25"]')
+        pgO.wait_for_timeout(250)
+        pgO.click('[data-act="event-add"]')
+        pgO.wait_for_timeout(250)
+        pgO.fill("#fTitle", "성탄 데이트")
+        pgO.click('form[data-form="event"] button[type="submit"]')
+        pgO.wait_for_timeout(300)
+        b25 = pgO.locator('.big-cal button.cal-btn[data-ymd="2026-12-25"]')
+        l25 = b25.get_attribute("aria-label") or ""
+        check("일정 1개" in l25 and "성탄 데이트" in l25 and b25.get_attribute("aria-pressed") == "true", "날짜 선택+일정 추가 → aria-label 에 일정 요약 · aria-pressed=true", l25)
+        check(ap('[data-act="cal-filter"][data-v="all"]') == "true" and ap('[data-act="cal-filter"][data-v="a"]') == "false", "캘린더 필터 칩 aria-pressed")
+        pgO.click('[data-act="cal-filter"][data-v="a"]')
+        pgO.wait_for_timeout(200)
+        check(ap('[data-act="cal-filter"][data-v="a"]') == "true" and ap('[data-act="cal-filter"][data-v="all"]') == "false", "필터 변경 → aria-pressed 갱신")
+        pgO.click('[data-act="detail-back"]')
+        pgO.wait_for_timeout(250)
+        pgO.click('[data-blk="culture"] .chead')
+        pgO.wait_for_timeout(250)
+        check(ap('[data-act="culture-cat"][data-v=""]') == "true", "문화 카테고리 필터 aria-pressed")
+        pgO.click('[data-act="culture-cat"][data-v="movie"]')
+        pgO.wait_for_timeout(200)
+        check(ap('[data-act="culture-cat"][data-v="movie"]') == "true" and ap('[data-act="culture-cat"][data-v=""]') == "false", "문화 필터 변경 → aria-pressed")
+        pgO.click('[data-act="detail-back"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('[data-blk="food"] .chead')
+        pgO.wait_for_timeout(250)
+        check(ap('[data-act="food-cat"][data-v=""]') == "true" and ap('[data-act="food-sort"][data-v="recent"]') == "true", "맛집 카테고리·정렬 칩 aria-pressed")
+        pgO.click('[data-act="food-sort"][data-v="rating"]')
+        pgO.wait_for_timeout(200)
+        check(ap('[data-act="food-sort"][data-v="rating"]') == "true" and ap('[data-act="food-sort"][data-v="recent"]') == "false", "맛집 정렬 변경 → aria-pressed")
+        pgO.click('[data-act="detail-back"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('[data-blk="ledger"] .chead')
+        pgO.wait_for_timeout(250)
+        check(ap('[data-act="ledger-period"][data-v="month"]') == "true", "가계부 기간 칩 aria-pressed")
+        pgO.click('[data-act="ledger-period"][data-v="week"]')
+        pgO.wait_for_timeout(200)
+        check(ap('[data-act="ledger-period"][data-v="week"]') == "true", "가계부 기간 변경 → aria-pressed")
+        pgO.click('[data-act="detail-back"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('[data-blk="album"] .chead')
+        pgO.wait_for_timeout(250)
+        check(ap('[data-act="album-tab"][data-v="photos"]') == "true" and ap('[data-act="album-tab"][data-v="albums"]') == "false", "앨범 탭 aria-pressed")
+        pgO.click('[data-act="album-tab"][data-v="albums"]')
+        pgO.wait_for_timeout(200)
+        check(ap('[data-act="album-tab"][data-v="albums"]') == "true", "앨범 탭 변경 → aria-pressed")
+        pgO.click('[data-act="detail-back"]')
+        pgO.wait_for_timeout(200)
+        hday = pgO.locator('[data-blk="habit"] .hday').first
+        check("습관 체크" in (hday.get_attribute("aria-label") or ""), "습관 날짜 aria-label", hday.get_attribute("aria-label"))
+        hday.focus()
+        pgO.keyboard.press("Enter")
+        pgO.wait_for_timeout(300)
+        check(pgO.locator('.sheet [data-act="habit-toggle"]').count() == 3 and "2026" in pgO.inner_text('.sheet h3'), "습관 날짜 Enter 키 → 체크 시트 열림")
+        check(ap('.sheet [data-act="habit-toggle"][data-who="a"]') == "false", "습관 체크 버튼 aria-pressed=false(초기)")
+        pgO.click('.sheet [data-act="habit-toggle"][data-who="a"]')
+        pgO.wait_for_timeout(250)
+        check(ap('.sheet [data-act="habit-toggle"][data-who="a"]') == "true", "습관 체크 → aria-pressed=true")
+        pgO.click('.sheet [data-act="sheet-close"]')
+        pgO.wait_for_timeout(200)
+        hday.focus()
+        pgO.keyboard.press("Space")
+        pgO.wait_for_timeout(300)
+        check(pgO.locator('.sheet [data-act="habit-toggle"]').count() == 3 and "2026" in pgO.inner_text('.sheet h3'), "습관 날짜 Space 키 → 체크 시트 열림")
+        pgO.click('.sheet [data-act="sheet-close"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('[data-blk="diary"] [data-act="diary-add"]')
+        pgO.wait_for_timeout(250)
+        check(ap('#moodPick [data-act="mood-set"][data-v="😊"]') == "true" and ap('#moodPick [data-act="mood-set"][data-v="🥰"]') == "false", "일기 기분 선택 aria-pressed")
+        pgO.locator('#moodPick [data-act="mood-set"][data-v="🥰"]').click()
+        pgO.wait_for_timeout(200)
+        check(ap('#moodPick [data-act="mood-set"][data-v="🥰"]') == "true" and ap('#moodPick [data-act="mood-set"][data-v="😊"]') == "false", "기분 변경 → aria-pressed 갱신")
+        pgO.click('[data-act="form-cancel"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('[data-act="detail-back"]')
+        pgO.wait_for_timeout(200)
+        pgO.click('#tabBar [data-act="go-tab"][data-v="map"]')
+        pgO.wait_for_timeout(400)
+        check(ap('[data-act="map-scope"][data-v="kr"]') == "true" and ap('[data-act="map-scope"][data-v="world"]') == "false", "지도 대한민국/세계 토글 aria-pressed")
+        pgO.click('[data-act="map-search"]')
+        pgO.wait_for_timeout(300)
+        check(ap('.sheet [data-act="ms-pv"][data-v=""]') == "true", "지역 검색 시·도 칩 aria-pressed")
+        pgO.fill('#srchInput', "경주")
+        pgO.wait_for_timeout(250)
+        rbtn = pgO.locator('#srchList [data-act="ms-pick"]').first
+        rl = rbtn.get_attribute("aria-label") or ""
+        check(rl == "경주시, 경북, 미방문 — 지도에서 열기" and rbtn.get_attribute("data-visited") == "0" and "미방문" in rbtn.inner_text(), "지역 검색 목록 항목: aria-label + 방문 여부(미방문)", rl)
+        rbtn.click()
+        pgO.wait_for_timeout(500)
+        check(ap('.region-card [data-act="rc-visit"]') == "false", "지역 카드 방문 버튼 aria-pressed=false")
+        pgO.click('.region-card [data-act="rc-visit"]')
+        pgO.wait_for_timeout(300)
+        check(ap('.region-card [data-act="rc-visit"]') == "true", "방문 표시 → aria-pressed=true")
+        pgO.click('[data-act="map-search"]')
+        pgO.wait_for_timeout(300)
+        pgO.fill('#srchInput', "경주")
+        pgO.wait_for_timeout(250)
+        rbtn2 = pgO.locator('#srchList [data-act="ms-pick"]').first
+        rl2 = rbtn2.get_attribute("aria-label") or ""
+        check(rl2 == "경주시, 경북, 방문 — 지도에서 열기" and rbtn2.get_attribute("data-visited") == "1" and pgO.locator('#srchList .vis-tag.on').count() == 1, "방문 후 검색 목록: 방문 표시 + aria-label", rl2)
+        pgO.click('.sheet [data-act="sheet-close"]')
+        pgO.wait_for_timeout(200)
+        ctxO.close()
 
         b.close()
 

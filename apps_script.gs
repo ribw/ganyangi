@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- *  가냥이 키우기 · Google Apps Script 백엔드 (복붙용 단일 파일) · v1.0.0
+ *  가냥이 키우기 · Google Apps Script 백엔드 (복붙용 단일 파일) · v1.0.2
  *  ---------------------------------------------------------------------------
  *  두 사람의 폰에서 홈 보드·지도·기록을 무료로 동기화하고 사진은 Google Drive
  *  전용 폴더에 보관합니다.
@@ -21,6 +21,10 @@
  *   - 사진: 클라이언트가 1,280px JPEG 로 압축해 base64 로 보내면,
  *     전용 Drive 폴더(스크립트 속성 DRIVE_FOLDER_ID 또는 자동 생성 'UNIFL Photos')에
  *     파일을 만들고 이미지 조회용 메타데이터(url·viewUrl)만 돌려준다.
+ *   - v1.0.2: state.cats(문화·맛집·가계부 커스텀 카테고리) 서버 정규화(클라이언트 Core 와 같은 규칙).
+ *     기록의 cat 은 cats 에 있으면 통과, 없으면 기록을 버리지 않고 '미분류'(빈 문자열)로 보존.
+ *     관리자 코드는 Utilities.getUuid 기반 난수로 생성하고, 클라이언트에는 내부 err.message 대신
+ *     안전한 한국어 일반 오류 메시지만 돌려준다(원문은 console.error 로 기록).
  *
  *  배포: 배포 → 새 배포 → 유형 '웹 앱'
  *        실행 계정 '나' · 액세스 권한 '모든 사용자' → 나온 /exec 주소를 앱 설정에 붙여넣기.
@@ -52,9 +56,27 @@ var APP_NAME = '가냥이 키우기';
 
 var BLOCK_IDS_ = ['krmap', 'habit', 'culture', 'food', 'album', 'ledger', 'diary', 'worldmap', 'calendar', 'custom', 'bucket', 'dday'];
 var THEME_IDS_ = ['minimal', 'glass', 'rose', 'butter', 'mono', 'navy'];
-var CULTURE_CATS_ = ['movie', 'exhibit', 'escape'];
-var FOOD_CATS_ = ['western', 'cafe', 'korean'];
-var LEDGER_CATS_ = ['food', 'cafe', 'culture', 'transport', 'gift', 'stay', 'shop', 'etc'];
+/* 커스텀 카테고리 (클라이언트 Core.DEFAULT_CATS 와 같은 기본값 — 첫 시작용) */
+var DEFAULT_CATS_ = {
+  culture: [
+    { id: 'movie', name: '영화', icon: '🎬' },
+    { id: 'exhibit', name: '전시', icon: '🖼️' },
+    { id: 'escape', name: '방탈출', icon: '🔑' }
+  ],
+  food: [
+    { id: 'western', name: '양식/기타', icon: '🍴' },
+    { id: 'cafe', name: '카페', icon: '☕' },
+    { id: 'korean', name: '한식', icon: '🍚' }
+  ],
+  ledger: [
+    { id: 'food', icon: '🍽️', name: '식사' }, { id: 'cafe', icon: '☕', name: '카페' },
+    { id: 'culture', icon: '🎬', name: '문화' }, { id: 'transport', icon: '🚗', name: '교통' },
+    { id: 'gift', icon: '🎁', name: '선물' }, { id: 'stay', icon: '🏨', name: '숙박' },
+    { id: 'shop', icon: '🛍️', name: '쇼핑' }, { id: 'etc', icon: '✨', name: '기타' }
+  ]
+};
+var CAT_KINDS_ = ['culture', 'food', 'ledger'];
+var CAT_MAX = 40;
 var LIM_ = {
   ddays: 100, events: 500, culture: 500, food: 500, albumPhotos: 800, albums: 40, albumPhotosMax: 300,
   ledgerGroups: 200, ledgerItems: 200, diary: 500, comments: 100, bucket: 300, custom: 100,
@@ -184,8 +206,10 @@ function authGate_(payload, stored) {
 function busyBody_() { return { ok: false, status: 503, error: 'busy', message: '다른 기기가 저장 중입니다. 잠시 후 다시 시도해 주세요.' }; }
 function errorBody_(err) {
   var msg = String((err && err.message) || err);
-  if (msg.indexOf('state_corrupted') === 0) return { ok: false, error: 'state_corrupted', message: msg };
-  return { ok: false, error: 'server_error', message: msg };
+  /* 내부 예외 문구는 서버 로그에만 남기고, 클라이언트에는 안전한 일반 메시지만 돌려준다 */
+  try { if (typeof console !== 'undefined' && console.error) console.error('unifl_server_error: ' + msg + ((err && err.stack) ? '\n' + err.stack : '')); } catch (ignore) {}
+  if (msg.indexOf('state_corrupted') === 0) return { ok: false, error: 'state_corrupted', message: '저장된 기록을 읽지 못했습니다. JSON 백업이 있으면 복원해 주세요.' };
+  return { ok: false, error: 'server_error', message: '서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.' };
 }
 function lockedBody_(locked) { return { ok: false, status: 429, error: 'pin_locked', pin_set: true, retry_after: locked.retry_after }; }
 function failBody_(miss) {
@@ -280,7 +304,7 @@ function setupCheck() {
   var locked = pinLockState_();
   var st = null, readErr = '';
   try { st = loadState_(); } catch (err) { readErr = String((err && err.message) || err); }
-  var lines = ['가냥이 키우기 백엔드 점검 (v1.0.0)'];
+  var lines = ['가냥이 키우기 백엔드 점검 (v1.0.2)'];
   if (st) {
     lines.push('홈 블록: ' + st.blocks.length + '개');
     lines.push('한국 지도 지역: ' + Object.keys(st.krmap).length + '곳 · 세계 지도 나라: ' + Object.keys(st.worldmap).length + '곳');
@@ -301,12 +325,31 @@ function setupCheck() {
   return msg;
 }
 
+/* 암호학적 난수(Apps Script Utilities.getUuid = UUID v4)에서 5비트씩 뽑아 문자표로 매핑.
+   Math.random() 은 사용하지 않는다. 난수원을 얻지 못하면 fail-closed 로 예외를 던진다. */
+function secureKey_(len) {
+  var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  var bits = '';
+  for (var t = 0; t < 12 && bits.length < len * 5; t++) {
+    var u = '';
+    try { u = String(Utilities.getUuid()); } catch (e) { u = ''; }
+    var hex = u.replace(/[^0-9a-fA-F]/g, '');
+    for (var i = 0; i < hex.length; i++) {
+      var v = parseInt(hex.charAt(i), 16);
+      if (isNaN(v)) continue;
+      bits += ('000' + v.toString(2)).slice(-4);
+    }
+  }
+  if (bits.length < len * 5) throw new Error('보안 난수원(Utilities.getUuid)을 사용할 수 없습니다. 잠시 후 다시 실행해 주세요.');
+  var key = '';
+  for (var j = 0; j < len; j++) key += chars.charAt(parseInt(bits.substr(j * 5, 5), 2) % chars.length);
+  return key;
+}
+
 /* 처음 한 번, 편집기에서 실행 → 스크립트 속성 ADMIN_CODE 를 만들어 로그에 보여 줍니다.
    앱 설정에서 첫 PIN 을 만들 때 이 코드를 한 번 입력합니다. (다시 표시되지 않으니 보관) */
 function issueAdminCode() {
-  var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  var key = '';
-  for (var i = 0; i < ADMIN_LEN; i++) key += chars.charAt(Math.floor(Math.random() * chars.length));
+  var key = secureKey_(ADMIN_LEN);
   props_().setProperty(ADMIN_KEY, key);
   var msg = ['가냥이 키우기 관리자 코드(ADMIN_CODE)를 만들었습니다.', '코드: ' + key,
     '앱 → 설정 → 클라우드 동기화에서 첫 PIN 4자리를 정할 때 이 코드를 함께 입력하세요.',
@@ -485,7 +528,7 @@ function readTokens_() {
   return Array.isArray(arr) ? arr : [];
 }
 function issueToken_() {
-  var t = uid_() + uid_().slice(0, 8) + Math.floor(Math.random() * 1e9).toString(36);
+  var t = uid_() + uid_() + secureKey_(6).toLowerCase();
   var arr = readTokens_();
   arr.push({ t: t, at: new Date().toISOString() });
   if (arr.length > MAX_TOKENS) arr = arr.slice(arr.length - MAX_TOKENS);
@@ -587,8 +630,32 @@ function cleanId_(v, prefix) {
   var id = str_(v).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
   return id || uid_(prefix);
 }
+function cloneCats_(list) {
+  var out = [];
+  for (var i = 0; i < list.length; i++) out.push({ id: list[i].id, name: list[i].name, icon: list[i].icon });
+  return out;
+}
+function cleanCatName_(v) { return str_(v).replace(/\s+/g, ' ').trim().slice(0, 12); }
+function normalizeCatList_(arr, dflt) {
+  if (!Array.isArray(arr)) return cloneCats_(dflt);
+  var out = [], seen = {};
+  for (var i = 0; i < arr.length && out.length < CAT_MAX; i++) {
+    var c = arr[i]; if (!c || typeof c !== 'object') continue;
+    var id = str_(c.id), name = cleanCatName_(c.name);
+    if (!/^[A-Za-z0-9_-]{2,24}$/.test(id) || !name || seen[id]) continue;
+    seen[id] = 1;
+    out.push({ id: id, name: name, icon: cleanIcon_(c.icon, '🏷️') });
+  }
+  return out;
+}
+function hasCat_(cats, kind, id) {
+  var list = cats && cats[kind] ? cats[kind] : [];
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return true;
+  return false;
+}
+var UID_SEQ_ = 0;
 function uid_() {
-  try { return Utilities.getUuid().replace(/-/g, '').slice(0, 12); } catch (e) { return 'x' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
+  try { return Utilities.getUuid().replace(/-/g, '').slice(0, 12); } catch (e) { UID_SEQ_++; return 'x' + Date.now().toString(36) + UID_SEQ_.toString(36); }
 }
 
 function normalizeBlocks_(raw) {
@@ -636,6 +703,7 @@ function normalizeState_(raw) {
     rev: Math.max(0, Math.floor(Number(src.rev) || 0)),
     settings: { appName: APP_NAME, theme: 'glass', names: { a: '파트너 A', b: '파트너 B' }, icons: { a: '💗', b: '💙' }, annivDate: '' },
     bg: { photo: null, adj: { x: 50, y: 50, z: 1 } }, blocks: normalizeBlocks_(null),
+    cats: { culture: cloneCats_(DEFAULT_CATS_.culture), food: cloneCats_(DEFAULT_CATS_.food), ledger: cloneCats_(DEFAULT_CATS_.ledger) },
     ddays: [], events: [], habit: {}, culture: [], food: [], album: { photos: [], albums: [], feature: null },
     ledger: { groups: [] }, diary: [], bucket: [], custom: [], krmap: {}, worldmap: {}, updated_at: ''
   };
@@ -650,6 +718,11 @@ function normalizeState_(raw) {
   var bg = src.bg && typeof src.bg === 'object' ? src.bg : {};
   out.bg = { photo: cleanPhoto_(bg.photo), adj: cleanAdj_(bg.adj) };
   out.blocks = normalizeBlocks_(src.blocks);
+
+  /* 카테고리 (없으면 기본값, 빈 배열이면 빈 그대로 — 0개도 허용) */
+  var cs0 = src.cats && typeof src.cats === 'object' ? src.cats : {};
+  out.cats = {};
+  for (var ck = 0; ck < CAT_KINDS_.length; ck++) out.cats[CAT_KINDS_[ck]] = normalizeCatList_(cs0[CAT_KINDS_[ck]], DEFAULT_CATS_[CAT_KINDS_[ck]]);
 
   var dd = Array.isArray(src.ddays) ? src.ddays : [];
   for (var i = 0; i < dd.length && out.ddays.length < LIM_.ddays; i++) {
@@ -671,21 +744,22 @@ function normalizeState_(raw) {
   var cu = Array.isArray(src.culture) ? src.culture : [];
   for (var c = 0; c < cu.length && out.culture.length < LIM_.culture; c++) {
     var x = cu[c]; if (!x || typeof x !== 'object') continue;
-    if (CULTURE_CATS_.indexOf(str_(x.cat)) < 0) continue;
     var ct = cleanTitle_(x.title); if (!ct) continue;
-    out.culture.push({ id: cleanId_(x.id, 'cu'), cat: str_(x.cat), title: ct, date: isYmd_(str_(x.date)) ? str_(x.date) : '', rating: Math.round(clampInt_(x.rating, 0, 5, 0) * 2) / 2, review: str_(x.review).slice(0, LIM_.memo), photo: cleanPhoto_(x.photo), at: isoOr_(x.at) });
+    /* cats 에 있으면 통과, 목록에 없는 id(삭제된 카테고리 등)는 버리지 않고 '미분류'(빈 문자열)로 보존 */
+    var ccat = str_(x.cat); if (ccat && !hasCat_(out.cats, 'culture', ccat)) ccat = '';
+    out.culture.push({ id: cleanId_(x.id, 'cu'), cat: ccat, title: ct, date: isYmd_(str_(x.date)) ? str_(x.date) : '', rating: Math.round(clampInt_(x.rating, 0, 5, 0) * 2) / 2, review: str_(x.review).slice(0, LIM_.memo), photo: cleanPhoto_(x.photo), at: isoOr_(x.at) });
   }
   var fo = Array.isArray(src.food) ? src.food : [];
   for (var f = 0; f < fo.length && out.food.length < LIM_.food; f++) {
     var y = fo[f]; if (!y || typeof y !== 'object') continue;
-    if (FOOD_CATS_.indexOf(str_(y.cat)) < 0) continue;
     var fn = cleanTitle_(y.name); if (!fn) continue;
+    var fcat = str_(y.cat); if (fcat && !hasCat_(out.cats, 'food', fcat)) fcat = '';
     var tags = [];
     (Array.isArray(y.tags) ? y.tags : []).forEach(function (t) {
       var tt = str_(t).replace(/\s+/g, ' ').trim().slice(0, 14);
       if (tt && tags.indexOf(tt) < 0 && tags.length < 8) tags.push(tt);
     });
-    out.food.push({ id: cleanId_(y.id, 'fo'), cat: str_(y.cat), name: fn, area: str_(y.area).replace(/\s+/g, ' ').trim().slice(0, 30), date: isYmd_(str_(y.date)) ? str_(y.date) : '', rating: Math.round(clampInt_(y.rating, 0, 5, 0) * 2) / 2, memo: str_(y.memo).slice(0, LIM_.memo), link: safeHttps_(y.link), tags: tags, photo: cleanPhoto_(y.photo), at: isoOr_(y.at) });
+    out.food.push({ id: cleanId_(y.id, 'fo'), cat: fcat, name: fn, area: str_(y.area).replace(/\s+/g, ' ').trim().slice(0, 30), date: isYmd_(str_(y.date)) ? str_(y.date) : '', rating: Math.round(clampInt_(y.rating, 0, 5, 0) * 2) / 2, memo: str_(y.memo).slice(0, LIM_.memo), link: safeHttps_(y.link), tags: tags, photo: cleanPhoto_(y.photo), at: isoOr_(y.at) });
   }
   var al = src.album && typeof src.album === 'object' ? src.album : {};
   var aps = Array.isArray(al.photos) ? al.photos : [];
@@ -710,7 +784,7 @@ function normalizeState_(raw) {
     for (var it = 0; it < its.length && items.length < LIM_.ledgerItems; it++) {
       var i0 = its[it]; if (!i0 || typeof i0 !== 'object') continue;
       var amt = clampInt_(i0.amount, 0, 100000000, 0); if (amt <= 0) continue;
-      var catId = str_(i0.cat); if (LEDGER_CATS_.indexOf(catId) < 0) catId = 'etc';
+      var catId = str_(i0.cat); if (catId && !hasCat_(out.cats, 'ledger', catId)) catId = ''; /* 미분류 보존(기타로 뭉개지 않음) */
       items.push({ id: cleanId_(i0.id, 'it'), title: cleanTitle_(i0.title) || '지출', amount: amt, payer: (i0.payer === 'b' || i0.payer === 'both') ? i0.payer : 'a', cat: catId, date: isYmd_(str_(i0.date)) ? str_(i0.date) : todayKst_(), memo: str_(i0.memo).slice(0, 200), at: isoOr_(i0.at) });
     }
     out.ledger.groups.push({ id: cleanId_(gr.id, 'lg'), title: gt, date: isYmd_(str_(gr.date)) ? str_(gr.date) : todayKst_(), items: items, at: isoOr_(gr.at) });
