@@ -104,14 +104,18 @@ def main():
     world = read(ROOT / "data" / "world-countries.js")
 
     scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
-    if len(scripts) < 2:
+    core_src = next((sc for sc in scripts if "var Core = (function" in sc), None)
+    app_src = next((sc for sc in scripts if "window.Unifl" in sc), None)
+    if core_src is None or app_src is None:
         print("✗ index.html 인라인 스크립트(Core/App)를 찾지 못했습니다")
         sys.exit(1)
-    core_src, app_src = scripts[0], scripts[1]
 
     ctx = quickjs.Context()
     ok_all &= syntax_ok(ctx, core_src, "Core 스크립트")
     ok_all &= syntax_ok(ctx, app_src, "App 스크립트")
+    # v1.1.3: head 첫 페인트 전 스크립트(테마·metaColorScheme)도 문법 검사
+    for _i, _sc in enumerate(sc for sc in scripts if sc is not core_src and sc is not app_src):
+        ok_all &= syntax_ok(ctx, _sc, f"head 인라인 스크립트 {_i + 1}")
     ok_all &= syntax_ok(ctx, gs, "apps_script.gs")
     ok_all &= syntax_ok(ctx, kr, "data/kr-sigungu.js")
     ok_all &= syntax_ok(ctx, world, "data/world-countries.js")
@@ -165,7 +169,7 @@ def main():
     purposes = {(i.get("sizes"), i.get("purpose")) for i in manifest.get("icons", [])}
     check(("512x512", "any") in purposes and ("512x512", "maskable") in purposes, "manifest any + maskable 512 아이콘")
     check("<title>가냥이 키우기</title>" in html, "<title> 가냥이 키우기")
-    check("unifl-v1.1.2" in sw and "unifl-v1.1.1" not in sw, "sw.js 캐시 이름 unifl-v1.1.2")
+    check("unifl-v1.1.3" in sw and "unifl-v1.1.2" not in sw, "sw.js 캐시 이름 unifl-v1.1.3")
     for asset in ["index.html", "manifest.json", "data/kr-sigungu.js", "data/world-countries.js", "icon-512-maskable.png"]:
         check(asset in sw, f"sw.js 프리캐시에 {asset}")
     check("cache.match" in sw and "fetch(req)" in sw, "sw.js 캐시 우선 + 백그라운드 갱신")
@@ -233,8 +237,9 @@ def main():
     check(bool(r21070) and r21070[0]["n"] == "남구", "부산 21070 남구는 그대로")
 
     # 4-4-2. v1.0.1 UI/테마 정적 검사
-    check("var VERSION = '1.1.2'" in html, "Core VERSION = 1.1.2")
-    check('name="color-scheme" content="only light"' in html, "Chrome 자동 다크(강제 다크) 차단 meta color-scheme")
+    check("var VERSION = '1.1.3'" in html, "Core VERSION = 1.1.3")
+    check('name="color-scheme" content="light dark" id="metaColorScheme"' in html, "meta#metaColorScheme 초기 content=light dark")
+    check("only light" not in html and "only dark" not in html, "only 키워드(only light/only dark) 어디에도 없음 — WebView 강제 다크 반전 유발 제거")
     check(".map-prov {" in html and ".map-prov-label" in html and ".map-cont-label" in html, "지도 시·도 외곽선·대륙/시·도 라벨 CSS")
     check(".map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .7; vector-effect: non-scaling-stroke" in html, "지도 경계선 0.7px non-scaling-stroke·색 변수")
     check(html.count("--map-stroke:") >= 6 and "--map-stroke: #FFFFFF" not in html, "6개 테마 모두 뚜렷한 지도 경계색")
@@ -301,11 +306,14 @@ def main():
     check(".map-prov { fill: none; stroke: var(--map-prov); stroke-width: 1.3; vector-effect: non-scaling-stroke" in html, "시·도 외곽선 1.3px non-scaling-stroke CSS")
     check(".map-hi { fill: none; stroke: var(--accent); stroke-width: 2.2; vector-effect: non-scaling-stroke" in html, "선택 강조 .map-hi: 포인트 컬러 2.2px non-scaling-stroke CSS")
     lbl_css = html[html.index(".map-label {"):html.index(".map-label.anchor-start")]
-    check("calc(var(--lbl, 10.5px) * .10)" in lbl_css and "non-scaling-stroke" not in lbl_css, "지역 라벨 halo: non-scaling-stroke 제거 · font-size 에 비례(0.10em)")
+    check("stroke: none" in lbl_css and "text-shadow: var(--map-shadow)" in lbl_css and "paint-order" not in lbl_css and "stroke: var(--map-halo)" not in lbl_css,
+          "v1.1.3 지역 라벨 halo: SVG stroke 제거(stroke: none) → text-shadow: var(--map-shadow)")
     prov_lbl_css = html[html.index("\n.map-prov-label {"):html.index("\n.map-cont-label {")]
     cont_lbl_css = html[html.index("\n.map-cont-label {"):].split("}")[0]
-    check("non-scaling-stroke" not in prov_lbl_css and "calc(var(--lbl, 10.5px) * .11)" in prov_lbl_css, "시·도 라벨 halo 도 font-size 에 비례(0.11em)")
-    check("non-scaling-stroke" not in cont_lbl_css and "calc(var(--lbl, 10.5px) * .10)" in cont_lbl_css, "대륙 라벨 halo 도 font-size 에 비례(0.10em)")
+    check("stroke: none" in prov_lbl_css and "text-shadow: var(--map-shadow)" in prov_lbl_css and "non-scaling-stroke" not in prov_lbl_css and "paint-order" not in prov_lbl_css,
+          "v1.1.3 시·도 라벨 halo: stroke 제거 + text-shadow")
+    check("stroke: none" in cont_lbl_css and "text-shadow: var(--map-shadow)" in cont_lbl_css and "non-scaling-stroke" not in cont_lbl_css and "paint-order" not in cont_lbl_css,
+          "v1.1.3 대륙 라벨 halo: stroke 제거 + text-shadow")
     check('class="map-hi"' in html and "selD" in html and "hi +\n    (labels" in html, "mapSvgInner: 선택 지역 .map-hi 오버레이(시·도 선 위 · 라벨 아래)")
     check("MAP_MIN_ZOOM = 1, MAP_MAX_ZOOM = 8" in html and "MAP_DRAG_PX = 7" in html and "MAP_DBL_MS" in html and "MAP_TAP_WAIT_MS" in html, "지도 제스처 상수(1×~8× · 드래그 7px · 더블탭 구분 시간)")
     check("startPinch" in html and "pointerdown" in html and "pointermove" in html and "pointerup" in html and "pointercancel" in html, "Pointer Events 기반 멀티포인터 핀치·드래그")
@@ -507,25 +515,38 @@ def main():
     check("# v1.1.1" in kr or "v1.1.1" in kr, "kr-sigungu.js 주석: v1.1.1 토폴로지 용접 표기")
     check("v1.1.1: provinces[].d 는 251개 구역 경계 선분에서 직접 파생" in html, "index.html: 시·도 외곽선 파생 주석")
 
-    # 4-12. v1.1.2 지도 글자 시인성 강화 · Android Chrome 자동 다크 방어
-    check("paint-order: stroke fill" in lbl_css and "font-weight: 800" in lbl_css and "stroke-linejoin: round" in lbl_css,
-          "지역 라벨 CSS: paint-order: stroke fill · font-weight 800 · stroke-linejoin round")
-    check("paint-order: stroke fill" in prov_lbl_css and "paint-order: stroke fill" in cont_lbl_css,
-          "시·도 · 대륙 라벨 CSS: paint-order: stroke fill")
+    # 4-12. v1.1.3 지도 글자 text-shadow · 인앱 강제 다크 차단(color-scheme light dark · meta 동적 갱신)
+    check("stroke: none" in lbl_css and "font-weight: 800" in lbl_css and "text-shadow: var(--map-shadow)" in lbl_css,
+          "지역 라벨 CSS: stroke none · text-shadow: var(--map-shadow) · font-weight 800")
+    check("stroke: none" in prov_lbl_css and "text-shadow: var(--map-shadow)" in prov_lbl_css and "stroke: none" in cont_lbl_css and "text-shadow: var(--map-shadow)" in cont_lbl_css,
+          "시·도 · 대륙 라벨 CSS: stroke none + text-shadow")
+    check("paint-order" not in lbl_css and "paint-order" not in prov_lbl_css and "paint-order" not in cont_lbl_css,
+          "지도 라벨 3종 paint-order: stroke fill 제거")
     check("opacity: .78" in cont_lbl_css, "대륙 라벨 opacity .5 → .78 상향")
     check(html.count("--map-label: #111827") == 2 and "--map-label: #34101F" in html and "--map-label: #33240C" in html and "--map-label: #101014" in html,
-          "라이트 5테마 --map-label 딥 잉크(#111827/#34101F/#33240C/#101014) + 흰 halo")
-    check("--map-label: #FFFFFF; --map-halo: #101A30" in html, "딥 네이비 --map-label #FFFFFF + --map-halo #101A30")
-    check(html.count("--map-halo: #FFFFFF") == 5 and "--map-halo: #F3F1F7" not in html and "--map-halo: #14203A" not in html,
-          "라이트 5테마 --map-halo 순백 통일(이전 #F3F1F7/#FFF7FA/#FFFDF7 혼재 정리)")
-    check('html { color-scheme: only light; forced-color-adjust: none; }' in html and 'html[data-theme="navy"] { color-scheme: only dark; forced-color-adjust: none; }' in html,
-          "html: color-scheme only light/dark + forced-color-adjust none")
-    check("svg, svg text, .map-label, .map-prov-label, .map-cont-label { color-scheme: only light; forced-color-adjust: none; }" in html,
-          "SVG·지도 라벨 3종에도 color-scheme only light + forced-color-adjust none")
-    check('html[data-theme="navy"] svg, html[data-theme="navy"] svg text' in html, "딥 네이비 SVG·라벨은 color-scheme only dark")
-    check('name="supported-color-schemes" content="light"' in html, "meta supported-color-schemes=light 보강")
+          "라이트 5테마 --map-label 딥 잉크(#111827/#34101F/#33240C/#101014)")
+    check("--map-label: #FFFFFF; --map-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(10,16,32,.9);" in html,
+          "딥 네이비 --map-label #FFFFFF + 다크 text-shadow(rgba(0,0,0,.85) / rgba(10,16,32,.9))")
+    light_shadow = "--map-shadow: 0 0 2px rgba(255,255,255,.95), 0 1px 2px rgba(255,255,255,.9);"
+    check(html.count(light_shadow) == 5, f"라이트 5테마 --map-shadow 흰 halo ({html.count(light_shadow)}/5)")
+    check(html.count("--map-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(10,16,32,.9);") == 2, "딥 네이비 테마 + html.autodark 다크 그림자 2곳")
+    check("--map-halo" not in html, "이전 --map-halo(stroke용) 잔재 없음")
+    check('html { color-scheme: light dark; forced-color-adjust: none; }' in html, "html: color-scheme light dark + forced-color-adjust none")
+    check('html[data-theme="navy"] { color-scheme: dark; forced-color-adjust: none; }' in html, "딥 네이비 html: color-scheme dark")
+    check("@media (prefers-color-scheme: dark) {" in html and "html { color-scheme: dark; }" in html,
+          "@media (prefers-color-scheme: dark): OS 다크에서 루트 color-scheme dark → WebView/Chrome 자동 반전 제외")
+    check('name="color-scheme" content="light dark" id="metaColorScheme"' in html and "only light" not in html and "only dark" not in html,
+          "meta#metaColorScheme = light dark · only 키워드 제거")
+    check('name="supported-color-schemes" content="light dark"' in html, "meta supported-color-schemes=light dark")
+    check("function applyTheme(th)" in html and "mc.setAttribute('content', th === 'navy' ? 'dark' : 'light dark')" in html and "applyTheme(th);" in html,
+          "applyTheme(): 테마 전환 시 meta#metaColorScheme 동적 갱신(navy→dark, 라이트→light dark)")
+    head_script = scripts[0] if scripts else ""
+    check("metaColorScheme" in head_script and "prefers-color-scheme: dark" in head_script and "localStorage.getItem('unifl.pref.v1')" in head_script and "data-theme" in head_script,
+          "head 첫 페인트 전 테마·metaColorScheme 확정 스크립트(OS 다크 기본 navy · themeManual 우선)")
+    check('html:not([data-theme="navy"]) .input, html:not([data-theme="navy"]) .select, html:not([data-theme="navy"]) .area { color-scheme: light; }' in html,
+          "OS 다크+라이트 테마에서 입력 컨트롤(날짜 달력 아이콘 등)은 color-scheme light 유지")
     check('html:not([data-theme="navy"]).autodark' in html and '--map-fill: #22355D' in html and 'html.autodark .map-label.sel { fill: #FFFFFF; }' in html,
-          "html.autodark: 자동 다크 감지 시 지도 딥 네이비 톤(#FFFFFF 글자 + #101A30 테두리) 고정")
+          "html.autodark: 자동 다크 감지 시 지도 딥 네이비 톤(#FFFFFF 글자 + 다크 그림자) 고정")
     check("function detectAutoDark" in html and "background-color:canvas;color-scheme:light" in html and "classList.toggle('autodark'" in html,
           "detectAutoDark(): canvas 감지(Chrome 문서 방식) → html.autodark 토글")
     check("function effTheme" in html and "S.themeManual" in html and "themeManual: !!o.themeManual" in html and "themeManual: !!S.themeManual" in html,

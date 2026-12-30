@@ -828,10 +828,10 @@ def main():
         pg.wait_for_timeout(200)
         pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
         print("\n[I-111 end]")
-        # ---- v1.1.2: 지도 라벨 시인성 — 6테마 라벨 대비 · 얇은 halo · Android Chrome 자동 다크 방어 ----
-        print("\n[I-112] v1.1.2 지도 라벨 시인성 — 6테마 라벨 대비 · 얇은 halo · 자동 다크 방어")
-        SHOT112 = pathlib.Path("/workspace/screenshots/unifl/v1.1.2")
-        SHOT112.mkdir(parents=True, exist_ok=True)
+        # ---- v1.1.3: 지도 라벨 text-shadow halo · 인앱 강제 다크 차단(color-scheme light dark · meta 동적) ----
+        print("\n[I-113] v1.1.3 지도 라벨 text-shadow · 인앱 강제 다크 차단(color-scheme light dark · meta 동적 갱신)")
+        SHOT113 = pathlib.Path("/workspace/screenshots/unifl/v1.1.3")
+        SHOT113.mkdir(parents=True, exist_ok=True)
         label_probe_js = '''() => {
           const parse = s => (s.match(/[0-9.]+/g) || []).map(Number);
           const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
@@ -843,16 +843,19 @@ def main():
           const prov = Array.from(svg.querySelectorAll('.map-prov-label')).find(t => t.style.display !== 'none');
           if (!reg) return null;
           const rs = getComputedStyle(reg), bg = parse(rs.fill).slice(0, 3);
-          const info = (el) => { if (!el) return null; const cs = getComputedStyle(el); const fs = parseFloat(cs.fontSize), sw = parseFloat(cs.strokeWidth);
-            return { txt: el.textContent, fill: cs.fill, halo: cs.stroke, ratio: ratio(parse(cs.fill).slice(0,3), bg), fs: fs, sw: sw, haloEm: Math.round(sw / fs * 100) / 100,
-              weight: String(cs.fontWeight), paintOrder: cs.paintOrder, fca: cs.getPropertyValue('forced-color-adjust'), scheme: cs.colorScheme }; };
+          const info = (el) => { if (!el) return null; const cs = getComputedStyle(el);
+            return { txt: el.textContent, fill: cs.fill, stroke: cs.stroke, shadow: cs.textShadow, ratio: ratio(parse(cs.fill).slice(0,3), bg),
+              weight: String(cs.fontWeight), fca: cs.getPropertyValue('forced-color-adjust'), scheme: cs.colorScheme }; };
           return { theme: document.documentElement.getAttribute('data-theme'), bg: rs.fill,
             autodark: document.documentElement.classList.contains('autodark'),
             htmlFca: getComputedStyle(document.documentElement).getPropertyValue('forced-color-adjust'),
             htmlScheme: getComputedStyle(document.documentElement).colorScheme,
+            meta: (document.getElementById('metaColorScheme') || {}).content,
             county: info(lab), prov: info(prov),
             vis: Array.from(svg.querySelectorAll('.map-label')).filter(t => t.style.display !== 'none').map(t => t.textContent) };
         }'''
+        LIGHT_SHADOW = ["rgba(255, 255, 255, 0.95)", "rgba(255, 255, 255, 0.9)"]
+        DARK_SHADOW = ["rgba(0, 0, 0, 0.85)", "rgba(10, 16, 32, 0.9)"]
         def z1112(theme):
             pg.evaluate("(th) => { const S = Unifl.S; S.mapSel = null; S.state.settings.theme = th; S.mapZoom = 3.6; S.mapTx = 195 / 0.7647058823529411 - 352 * 3.6; S.mapTy = (400 - 152) / 0.7647058823529411 - 299 * 3.6; Unifl.render(); }", theme)
             pg.wait_for_timeout(320)
@@ -860,30 +863,31 @@ def main():
             z1112(th)
             pr = pg.evaluate(label_probe_js)
             c = pr["county"] if pr else None
-            want_scheme = "dark only" if th == "navy" else "light only"
-            check(bool(c) and pr["theme"] == th and c["ratio"] >= 7 and 0.08 <= c["haloEm"] <= 0.12 and int(c["weight"]) >= 800 and (c["paintOrder"] or "").split()[0] == "stroke" and c["fca"] == "none",
-                  f"v1.1.2 {th} 확대(z≈3.6) 지명 라벨: 대비 ≥ 7:1 · halo 0.10em · weight 800 · paint-order stroke fill · forced-color-adjust none", c)
-            check(pr["htmlFca"] == "none" and pr["htmlScheme"] == want_scheme and c["scheme"] == want_scheme,
-                  f"v1.1.2 {th}: html·라벨 color-scheme {want_scheme} · forced-color-adjust none", {"htmlFca": pr["htmlFca"], "htmlScheme": pr["htmlScheme"], "labScheme": c["scheme"] if c else None})
+            want_scheme = "dark" if th == "navy" else "light dark"
+            want_shadow = DARK_SHADOW if th == "navy" else LIGHT_SHADOW
+            check(bool(c) and pr["theme"] == th and c["ratio"] >= 7 and int(c["weight"]) >= 800 and c["stroke"] == "none" and all(x in c["shadow"] for x in want_shadow) and c["fca"] == "none",
+                  f"v1.1.3 {th} 확대(z≈3.6) 지명 라벨: 대비 ≥ 7:1 · stroke none · text-shadow halo · weight 800 · forced-color-adjust none", c)
+            check(pr["htmlFca"] == "none" and pr["htmlScheme"] == want_scheme and c["scheme"] == want_scheme and pr["meta"] == ("dark" if th == "navy" else "light dark"),
+                  f"v1.1.3 {th}: html·라벨 color-scheme {want_scheme} · meta content {('dark' if th == 'navy' else 'light dark')}", {"htmlFca": pr["htmlFca"], "htmlScheme": pr["htmlScheme"], "labScheme": c["scheme"] if c else None, "meta": pr["meta"]})
             if th == "glass":
-                check(all(x in pr["vis"] for x in ["경주시", "울주군", "청도군"]), "v1.1.2 glass 확대: 경주시·울주군·청도군 라벨 표시", pr["vis"][:12])
-                pg.screenshot(path=str(SHOT112 / "e2e_v112_map_labels_light.png"))
+                check(all(x in pr["vis"] for x in ["경주시", "울주군", "청도군"]), "v1.1.3 glass 확대: 경주시·울주군·청도군 라벨 표시", pr["vis"][:12])
+                pg.screenshot(path=str(SHOT113 / "e2e_v113_map_labels_light.png"))
             if th == "navy":
-                pg.screenshot(path=str(SHOT112 / "e2e_v112_map_labels_dark.png"))
+                pg.screenshot(path=str(SHOT113 / "e2e_v113_map_labels_dark.png"))
             pg.evaluate("() => { const S = Unifl.S; S.mapZoom = 1; S.mapTx = 0; S.mapTy = 0; Unifl.render(); }")
             pg.wait_for_timeout(250)
             pr1 = pg.evaluate(label_probe_js)
             pv = pr1["prov"] if pr1 else None
-            check(bool(pv) and pv["ratio"] >= 7 and 0.08 <= pv["haloEm"] <= 0.13 and int(pv["weight"]) >= 900 and (pv["paintOrder"] or "").split()[0] == "stroke",
-                  f"v1.1.2 {th} 전체 보기 시·도 라벨: 대비 ≥ 7:1 · halo 0.11em · weight 900", pv)
-        # 자동 다크(Chrome 강제 다크) 감지 시 html.autodark → 지도 딥 네이비 톤(#FFFFFF + #101A30) 고정
+            check(bool(pv) and pv["ratio"] >= 7 and int(pv["weight"]) >= 900 and pv["stroke"] == "none" and all(x in pv["shadow"] for x in want_shadow),
+                  f"v1.1.3 {th} 전체 보기 시·도 라벨: 대비 ≥ 7:1 · stroke none · text-shadow halo · weight 900", pv)
+        # 자동 다크(Chrome 강제 다크) 감지 시 html.autodark → 지도 딥 네이비 톤(#FFFFFF + 다크 그림자) 고정
         z1112("glass")
         ad = pg.evaluate("() => { document.documentElement.classList.add('autodark'); return Unifl.detectAutoDark(); }")
-        check(ad is False, "v1.1.2 일반 Chromium 에서 detectAutoDark() = false (canvas 흰색)", ad)
+        check(ad is False, "v1.1.3 일반 Chromium 에서 detectAutoDark() = false (canvas 흰색)", ad)
         prA = pg.evaluate(label_probe_js)
         cA = prA["county"] if prA else None
-        check(bool(cA) and prA["autodark"] and cA["fill"] == "rgb(255, 255, 255)" and cA["halo"] == "rgb(16, 26, 48)" and prA["bg"] == "rgb(34, 53, 93)" and cA["ratio"] >= 7,
-              "v1.1.2 html.autodark: 지도 라벨 #FFFFFF + 테두리 #101A30 · 배경 #22355D(자동 반전 대신 의도한 딥 네이비)", {"fill": cA["fill"] if cA else None, "halo": cA["halo"] if cA else None, "bg": prA["bg"], "ratio": cA["ratio"] if cA else None})
+        check(bool(cA) and prA["autodark"] and cA["fill"] == "rgb(255, 255, 255)" and cA["stroke"] == "none" and all(x in cA["shadow"] for x in DARK_SHADOW) and prA["bg"] == "rgb(34, 53, 93)" and cA["ratio"] >= 7,
+              "v1.1.3 html.autodark: 지도 라벨 #FFFFFF + 다크 text-shadow · 배경 #22355D(자동 반전 대신 의도한 딥 네이비)", {"fill": cA["fill"] if cA else None, "shadow": cA["shadow"] if cA else None, "bg": prA["bg"], "ratio": cA["ratio"] if cA else None})
         pg.evaluate("() => document.documentElement.classList.remove('autodark')")
         # 전주 · 대전 확대 라벨
         for q in ["전주", "대전"]:
@@ -894,8 +898,8 @@ def main():
             pg.locator('#srchList [data-act="ms-pick"]').first.click(); pg.wait_for_timeout(550)
             prQ = pg.evaluate(label_probe_js)
             cQ = prQ["county"] if prQ else None
-            check(bool(cQ) and prQ["theme"] == "glass" and cQ["ratio"] >= 7 and 0.08 <= cQ["haloEm"] <= 0.12,
-                  f"v1.1.2 '{q}' 검색 → 확대 지명 라벨 대비 ≥ 7:1 · halo 0.10em", cQ)
+            check(bool(cQ) and prQ["theme"] == "glass" and cQ["ratio"] >= 7 and cQ["stroke"] == "none" and all(x in cQ["shadow"] for x in LIGHT_SHADOW),
+                  f"v1.1.3 '{q}' 검색 → 확대 지명 라벨 대비 ≥ 7:1 · stroke none · text-shadow halo", cQ)
             pg.click('[data-act="map-deselect"]'); pg.wait_for_timeout(200)
         pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
         # OS 다크 모드 + 수동 선택 없음 → 딥 네이비로 시작(자동 다크 반전 회피), 수동 선택은 OS 다크보다 우선
@@ -907,21 +911,27 @@ def main():
         pgD.on("dialog", lambda d: d.accept())
         pgD.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
         pgD.wait_for_timeout(900)
-        d1 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual, stateTheme: Unifl.S.state.settings.theme, auto: Unifl.detectAutoDark() })")
-        check(d1["th"] == "navy" and d1["man"] is False and d1["stateTheme"] == "glass" and d1["auto"] is False,
-              "v1.1.2 OS 다크 + 수동 선택 없음 → 딥 네이비로 시작(상태 기본 glass 유지 · 자동 다크 감지 false)", d1)
+        d1 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual, stateTheme: Unifl.S.state.settings.theme, auto: Unifl.detectAutoDark(), meta: document.getElementById('metaColorScheme').getAttribute('content'), scheme: getComputedStyle(document.documentElement).colorScheme })")
+        check(d1["th"] == "navy" and d1["man"] is False and d1["stateTheme"] == "glass" and d1["auto"] is False and d1["meta"] == "dark" and d1["scheme"] == "dark",
+              "v1.1.3 OS 다크 + 수동 선택 없음 → 딥 네이비로 시작(상태 기본 glass 유지 · meta dark · 루트 color-scheme dark · 자동 다크 감지 false)", d1)
         pgD.click('#tabBar [data-act="go-tab"][data-v="settings"]'); pgD.wait_for_timeout(300)
         act_tile = pgD.evaluate("() => { const b = document.querySelector('.theme-tile.on'); return b ? b.getAttribute('data-v') : ''; }")
-        check(act_tile == "navy", "v1.1.2 설정 → 테마: OS 다크 자동 선택 시 딥 네이비 타일 활성 표시", act_tile)
+        check(act_tile == "navy", "v1.1.3 설정 → 테마: OS 다크 자동 선택 시 딥 네이비 타일 활성 표시", act_tile)
         pgD.click('[data-act="set-theme"][data-v="glass"]'); pgD.wait_for_timeout(300)
-        d2 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual, pref: JSON.parse(localStorage.getItem(Unifl.Core.PREF_KEY) || '{}') })")
-        check(d2["th"] == "glass" and d2["man"] is True and d2["pref"].get("themeManual") is True,
-              "v1.1.2 설정 → 테마에서 글래스 수동 선택 → themeManual 기록 + glass 적용", d2)
+        d2 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual, pref: JSON.parse(localStorage.getItem(Unifl.Core.PREF_KEY) || '{}'), meta: document.getElementById('metaColorScheme').getAttribute('content'), scheme: getComputedStyle(document.documentElement).colorScheme })")
+        check(d2["th"] == "glass" and d2["man"] is True and d2["pref"].get("themeManual") is True and d2["meta"] == "light dark" and d2["scheme"] == "dark",
+              "v1.1.3 설정 → 테마에서 글래스 수동 선택 → themeManual 기록 + glass 적용 · OS 다크에서도 루트 color-scheme dark(강제 반전 제외) · meta light dark", d2)
+        swD = pgD.evaluate("""() => { const sw = (v) => { const el = document.querySelector('.theme-tile[data-v="' + v + '"] .sw'); const b = document.querySelector('.theme-tile[data-v="' + v + '"] .sw b'); return { bg: getComputedStyle(el).backgroundColor, acc: getComputedStyle(b).backgroundColor }; }; return { minimal: sw('minimal'), glass: sw('glass'), rose: sw('rose'), butter: sw('butter') }; }""")
+        check(swD["minimal"]["bg"] == "rgb(245, 246, 249)" and swD["rose"]["bg"] == "rgb(248, 221, 231)" and swD["butter"]["bg"] == "rgb(255, 239, 203)" and swD["glass"]["acc"] == "rgb(194, 24, 74)",
+              "v1.1.3 OS 다크 + 수동 라이트 테마에서 테마 스와치 색이 원래대로(뒤집히지 않음)", swD)
+        pgD.screenshot(path=str(SHOT113 / "e2e_v113_settings_themes_osdark_glass.png"))
+        dDate = pgD.evaluate("() => { const el = document.getElementById('setAnniv'); return el ? { scheme: getComputedStyle(el).colorScheme } : null; }")
+        check(bool(dDate) and dDate["scheme"] == "light", "v1.1.3 OS 다크 + 라이트 테마: 입력 컨트롤은 color-scheme light(달력 아이콘 유지)", dDate)
         pgD.reload(wait_until="load"); pgD.wait_for_timeout(900)
-        d3 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual })")
-        check(d3["th"] == "glass" and d3["man"] is True, "v1.1.2 수동 선택(라이트)은 OS 다크 모드보다 우선 — 새로고침 후에도 glass 유지", d3)
+        d3 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual, meta: document.getElementById('metaColorScheme').getAttribute('content') })")
+        check(d3["th"] == "glass" and d3["man"] is True and d3["meta"] == "light dark", "v1.1.3 수동 선택(라이트)은 OS 다크 모드보다 우선 — 새로고침 후에도 glass 유지", d3)
         ctxD.close()
-        print("\n[I-112 end]")
+        print("\n[I-113 end]")
         pg.evaluate("() => { const S = Unifl.S; S.state.settings.theme = 'glass'; S.mapSel = null; S.mapZoom = 1; S.mapTx = 0; S.mapTy = 0; Unifl.render(); }")
         pg.wait_for_timeout(250)
         pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
@@ -1066,14 +1076,14 @@ def main():
           const t = vis[0]; const ts = t ? getComputedStyle(t) : null; const ga = view.getScreenCTM().a;
           return { z: Unifl.S.mapZoom, rw: parseFloat(g.strokeWidth), pw: parseFloat(gv.strokeWidth),
             ctm: svg.getScreenCTM().a, ga: ga, nvis: vis.length,
-            lblScreen: ts ? parseFloat(ts.fontSize) * ga : null, haloRatio: ts ? parseFloat(ts.strokeWidth) / parseFloat(ts.fontSize) : null,
-            haloVE: ts ? ts.vectorEffect : null };
+            lblScreen: ts ? parseFloat(ts.fontSize) * ga : null, lblStroke: ts ? ts.stroke : null,
+            lblShadow: ts ? ts.textShadow : null };
         }""")
         check(line1["z"] > 2.5 and abs(line1["z"] - 1.45 ** 3) < 0.05 and abs(line1["rw"] - line0["rw"]) < 0.001 and abs(line1["pw"] - line0["pw"]) < 0.001,
               "확대(z≈3)해도 경계선 굵기 동일(화면 px 고정)", line1)
         check(line1["ctm"] == line0["ctm"] and line1["ga"] / line0["ctm"] > 2.5, "확대 배율만 CTM 에 반영(경계선은 non-scaling)", (line0["ctm"], line1["ga"]))
-        check(line1["lblScreen"] is not None and 8.5 <= line1["lblScreen"] <= 12.5 and 0.1 <= line1["haloRatio"] <= 0.22 and line1["haloVE"] != "non-scaling-stroke",
-              "라벨: 화면 글자 크기 ~10px 일정 · halo 는 글자에 비례(≈0.16em, non-scaling 아님)", line1)
+        check(line1["lblScreen"] is not None and 8.5 <= line1["lblScreen"] <= 12.5 and line1["lblStroke"] == "none" and "rgba(255, 255, 255" in (line1["lblShadow"] or ""),
+              "라벨: 화면 글자 크기 ~10px 일정 · v1.1.3 stroke none + text-shadow halo", line1)
         ov = pg.evaluate("""() => {
           const svg = document.getElementById('mapSvg');
           const labs = Array.from(svg.querySelectorAll('.map-label, .map-prov-label')).filter(t => t.style.display !== 'none');
@@ -1264,8 +1274,8 @@ def main():
         # (세계 지도) 같은 선 굵기 · 선택 강조 · 패닝 여유
         pg.click('[data-act="map-scope"][data-v="world"]')
         pg.wait_for_timeout(350)
-        w0 = pg.evaluate("""() => { const r = getComputedStyle(document.querySelector('#mapSvg .map-region')); const labs = Array.from(document.querySelectorAll('#mapSvg .map-label')); const t = labs.find(x => x.style.display !== 'none'); const ts = t ? getComputedStyle(t) : null; const view = document.getElementById('mapViewport'); return { rw: parseFloat(r.strokeWidth), rve: r.vectorEffect, n: labs.length, lblScreen: ts ? parseFloat(ts.fontSize) * view.getScreenCTM().a : null, haloVE: ts ? ts.vectorEffect : null }; }""")
-        check(w0["rve"] == "non-scaling-stroke" and 0.6 <= w0["rw"] <= 0.8 and w0["n"] >= 170 and w0["lblScreen"] is not None and 7.5 <= w0["lblScreen"] <= 11.5 and w0["haloVE"] != "non-scaling-stroke", "세계 지도도 같은 0.7px non-scaling-stroke 경계 · 라벨 halo 비례", w0)
+        w0 = pg.evaluate("""() => { const r = getComputedStyle(document.querySelector('#mapSvg .map-region')); const labs = Array.from(document.querySelectorAll('#mapSvg .map-label')); const t = labs.find(x => x.style.display !== 'none'); const ts = t ? getComputedStyle(t) : null; const view = document.getElementById('mapViewport'); return { rw: parseFloat(r.strokeWidth), rve: r.vectorEffect, n: labs.length, lblScreen: ts ? parseFloat(ts.fontSize) * view.getScreenCTM().a : null, lblStroke: ts ? ts.stroke : null, lblShadow: ts ? ts.textShadow : null }; }""")
+        check(w0["rve"] == "non-scaling-stroke" and 0.6 <= w0["rw"] <= 0.8 and w0["n"] >= 170 and w0["lblScreen"] is not None and 7.5 <= w0["lblScreen"] <= 11.5 and w0["lblStroke"] == "none" and "rgba(255, 255, 255" in (w0["lblShadow"] or ""), "세계 지도도 같은 0.7px non-scaling-stroke 경계 · 라벨 stroke none + text-shadow", w0)
         pg.mouse.move(195, 430)
         pg.mouse.wheel(0, -1000)
         pg.wait_for_timeout(200)
@@ -1331,7 +1341,7 @@ def main():
         path = dl.value.path()
         raw = pathlib.Path(path).read_text(encoding="utf-8")
         backup = json.loads(raw)
-        check(backup.get("app") == "couple-unifl" and backup.get("version") == "1.1.2" and len(backup["state"]["blocks"]) == 18, "JSON 내보내기 (v1.1.2 · 18블록)")
+        check(backup.get("app") == "couple-unifl" and backup.get("version") == "1.1.3" and len(backup["state"]["blocks"]) == 18, "JSON 내보내기 (v1.1.3 · 18블록)")
         check("data:image" not in raw and "base64" not in raw, "JSON 내보내기는 메타데이터만(사진 원본 base64 없음)")
         # 새로고침 후 배경 사진(IndexedDB) 유지 확인
         pg.reload()
@@ -1513,8 +1523,8 @@ def main():
         c_light = pgL.evaluate(contrast_js)
         check(bool(c_light) and c_light["theme"] == "glass" and c_light["ratio"] >= 4.5, "글래스(라이트) 캘린더 오늘 숫자 대비 ≥ 4.5:1", c_light)
         # 자동 다크(Chrome 강제 다크) 차단 meta — 색이 뒤집혀도 오늘 숫자는 명시 색
-        csh = pgL.evaluate("() => { const m = document.querySelector('meta[name=color-scheme]'); return m ? m.getAttribute('content') : ''; }")
-        check(csh == "only light", "Chrome 자동 다크 우회 방지 meta color-scheme=only light", csh)
+        csh = pgL.evaluate("() => { const m = document.getElementById('metaColorScheme'); return m ? m.getAttribute('content') : ''; }")
+        check(csh == "light dark", "v1.1.3 라이트 테마 meta#metaColorScheme content=light dark (only 키워드 없음)", csh)
         # 오늘 이전 가장 최근 '우리' 데이트 사진이 홈 카드에 자동 표시 (과거 일정만 남겨도)
         pgL.evaluate("""() => { const S = Unifl.S; S.state.events.forEach(e => { e.photo = null; }); const past = Core.addEvent(S.state, { date: '2026-12-12', title: '겨울 바다', who: 'both', photo: { id: 'ph_e2e_past1', name: 'sea.jpg', w: 900, h: 600, bytes: 1000, url: 'https://drive.google.com/thumbnail?id=ph_e2e_past1', viewUrl: '', at: '2026-12-12T10:00:00.000Z' } }); Core.addEvent(S.state, { date: '2026-12-28', title: '어제 약속', who: 'both' }); Core.deleteEvent(S.state, S.state.events[0].id); Unifl.commit(); }""")
         pgL.wait_for_timeout(300)
@@ -2107,7 +2117,7 @@ def main():
             sw_ok = False
         check(sw_ok, "SW 등록·활성화(skipWaiting)·clients.claim → 페이지 제어")
         keysW = pgW.evaluate("async () => (await caches.keys())")
-        check("unifl-v1.1.2" in keysW, "새 캐시 unifl-v1.1.2 생성", keysW)
+        check("unifl-v1.1.3" in keysW, "새 캐시 unifl-v1.1.3 생성", keysW)
         pgW.evaluate("() => { window.__swMark = 'before'; }")
         pgW.evaluate("() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))")
         reloadedW = True
@@ -2116,7 +2126,7 @@ def main():
         except Exception:
             reloadedW = False
         check(reloadedW, "controllerchange → 한 번 자동 새로고침 (최신 화면)")
-        check(pgW.evaluate("() => Unifl.Core.VERSION") == "1.1.2", "새로고침 후 최신 버전 1.1.2")
+        check(pgW.evaluate("() => Unifl.Core.VERSION") == "1.1.3", "새로고침 후 최신 버전 1.1.3")
         pgW.wait_for_timeout(800)
         check(pgW.evaluate("() => !!navigator.serviceWorker.controller && window.__swMark === undefined"), "재로딩 루프 없음 (1회만 새로고침)")
         ctxW.close()

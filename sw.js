@@ -1,10 +1,10 @@
-/* 가냥이 키우기 · Service Worker (v1.1.2)
+/* 가냥이 키우기 · Service Worker (v1.1.3)
  * 화면(HTML)은 네트워크 우선(network-first) — 새 버전이 올라오면 한 번만 열어도 최신 HTML 을 받는다.
  * 지도·아이콘 등 정적 자산은 캐시 우선 + 백그라운드 갱신(stale-while-revalidate) · 오프라인에서도 그대로 열림.
  * 새 SW 는 skipWaiting() + clients.claim() 으로 바로 제어를 넘겨받고, 앱의 controllerchange 리스너가 한 번만 자동 새로고침한다.
- * 캐시 이름: unifl-v1.1.2  (배포 때 VERSION 과 함께 올려 주세요)
+ * 캐시 이름: unifl-v1.1.3  (배포 때 VERSION 과 함께 올려 주세요)
  */
-var CACHE = 'unifl-v1.1.2';
+var CACHE = 'unifl-v1.1.3';
 var PRECACHE = [
   './',
   'index.html',
