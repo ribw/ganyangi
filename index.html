@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 가냥이 키우기 v1.1.0 · 커플 홈 보드 PWA (오프라인 지도 · 캘린더 · 기록장 · 모듈 6종) -->
+<!-- 가냥이 키우기 v1.1.1 · 커플 홈 보드 PWA (오프라인 지도 · 캘린더 · 기록장 · 모듈 6종) -->
 <html lang="ko" data-theme="glass">
 <head>
 <meta charset="utf-8">
@@ -17,7 +17,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
 /* ==========================================================================
-   가냥이 키우기 · style.css  (v1.1.0)
+   가냥이 키우기 · style.css  (v1.1.1)
    모바일 390×844 최적화 · 6종 테마 프리셋 · 글래스모피즘 카드
    ========================================================================== */
 :root {
@@ -792,7 +792,7 @@ button.t44 { display: inline-flex; align-items: center; justify-content: center;
    ========================================================================== */
 var Core = (function () {
   var APP = 'couple-unifl';
-  var VERSION = '1.1.0';
+  var VERSION = '1.1.1';
   var APP_NAME_DEFAULT = '가냥이 키우기';
   var STORE_KEY = 'unifl.state.v1';
   var CFG_KEY = 'unifl.cfg.v1';
@@ -4615,6 +4615,7 @@ function mapSvgInner(scope, prefix, opts) {
       if (!opts.mini && opts.labels) labels += '<text class="map-label' + (S.mapSel === r.c ? ' sel' : '') + '" data-key="' + r.c + '" data-a="' + r.a + '" data-minz="' + countyLabelMinz() + '" x="' + r.cx + '" y="' + r.cy + '">' + Core.esc(r.n) + '</text>';
     });
     if (!opts.mini && opts.labels) {
+      /* v1.1.1: provinces[].d 는 251개 구역 경계 선분에서 직접 파생(토폴로지 용접) — 시·도 선과 시·군·구 선이 같은 좌표라 이중선이 생기지 않는다 */
       var provList = window.KR_SIGUNGU ? (window.KR_SIGUNGU.provinces || []) : [];
       provList.forEach(function (p) {
         provs += '<path class="map-prov" data-pv="' + p.c + '" d="' + p.d + '"/>';

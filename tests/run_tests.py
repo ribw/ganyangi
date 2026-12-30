@@ -165,7 +165,7 @@ def main():
     purposes = {(i.get("sizes"), i.get("purpose")) for i in manifest.get("icons", [])}
     check(("512x512", "any") in purposes and ("512x512", "maskable") in purposes, "manifest any + maskable 512 아이콘")
     check("<title>가냥이 키우기</title>" in html, "<title> 가냥이 키우기")
-    check("unifl-v1.1.0" in sw, "sw.js 캐시 이름 unifl-v1.1.0")
+    check("unifl-v1.1.1" in sw, "sw.js 캐시 이름 unifl-v1.1.1")
     for asset in ["index.html", "manifest.json", "data/kr-sigungu.js", "data/world-countries.js", "icon-512-maskable.png"]:
         check(asset in sw, f"sw.js 프리캐시에 {asset}")
     check("cache.match" in sw and "fetch(req)" in sw, "sw.js 캐시 우선 + 백그라운드 갱신")
@@ -233,7 +233,7 @@ def main():
     check(bool(r21070) and r21070[0]["n"] == "남구", "부산 21070 남구는 그대로")
 
     # 4-4-2. v1.0.1 UI/테마 정적 검사
-    check("var VERSION = '1.1.0'" in html, "Core VERSION = 1.1.0")
+    check("var VERSION = '1.1.1'" in html, "Core VERSION = 1.1.1")
     check('name="color-scheme" content="only light"' in html, "Chrome 자동 다크(강제 다크) 차단 meta color-scheme")
     check(".map-prov {" in html and ".map-prov-label" in html and ".map-cont-label" in html, "지도 시·도 외곽선·대륙/시·도 라벨 CSS")
     check(".map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .7; vector-effect: non-scaling-stroke" in html, "지도 경계선 0.7px non-scaling-stroke·색 변수")
@@ -413,6 +413,99 @@ def main():
     check("controllerchange" in html and "location.reload()" in html and "updateViaCache: 'none'" in html and "reg.update()" in html,
           "앱: controllerchange 1회 자동 새로고침 + updateViaCache none + reg.update()")
     check("hadSW" in html and "swReloaded" in html, "controllerchange 새로고침 가드(첫 설치 claim·중복 새로고침 방지)")
+
+    # 4-11. v1.1.1 대한민국 지도 — 시·도 외곽선을 시·군·구 경계에서 직접 파생(토폴로지 용접) · 이중선 0
+    def _d_rings(d):
+        out = []
+        for seg in d.split("Z"):
+            if "M" not in seg:
+                continue
+            nums = seg.replace("M", "").replace("L", " ").split()
+            out.append([(round(float(nums[i]), 1), round(float(nums[i + 1]), 1)) for i in range(0, len(nums) - 1, 2)])
+        return out
+
+    def _d_edges(d):
+        es = set()
+        for ring in _d_rings(d):
+            n = len(ring)
+            for k in range(n):
+                a, b = ring[k], ring[(k + 1) % n]
+                es.add((a, b) if a <= b else (b, a))
+        return es
+
+    def _seg_dist(p, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        l2 = dx * dx + dy * dy
+        if l2 == 0:
+            return ((p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2) ** 0.5
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2))
+        return ((p[0] - (a[0] + t * dx)) ** 2 + (p[1] - (a[1] + t * dy)) ** 2) ** 0.5
+
+    reg_edges = {}
+    for r in kj["regions"]:
+        for e in _d_edges(r["d"]):
+            reg_edges.setdefault(e, []).append(r)
+    prov_edges = {p["n"]: _d_edges(p["d"]) for p in kj["provinces"]}
+    all_reg = set(reg_edges)
+    prov_total = sum(len(x) for x in prov_edges.values())
+    prov_missing = sum(len(x - all_reg) for x in prov_edges.values())
+    check(prov_missing == 0 and prov_total > 2500,
+          f"v1.1.1 시·도 외곽선 변 {prov_total}개 전부 시·군·구 경계 변과 좌표 정확히 일치(불일치 {prov_missing} · 최대 오차 0.00)")
+    cross = [e for e, o in reg_edges.items() if len({x["pv"] for x in o}) > 1]
+    cross_cov = sum(1 for e in cross if all(e in prov_edges[pv] for pv in {x["pv"] for x in reg_edges[e]}))
+    check(len(cross) >= 700 and cross_cov == len(cross),
+          f"v1.1.1 시·도 간 공유 경계 변 {len(cross)}개 전부 양쪽 시·도 외곽선에 포함({cross_cov}/{len(cross)})")
+    # 경주–울주–청도–밀양 경계: 정확히 공유되지 않으면서 0.32 이내로 어긋난 변 0개
+    four = {"경주시", "울주군", "청도군", "밀양시"}
+    four_regs = [r for r in kj["regions"] if r["n"] in four]
+    four_edges = {r["n"]: _d_edges(r["d"]) for r in four_regs}
+    near_miss = 0
+    four_shared = 0
+    for e, o in reg_edges.items():
+        names = {x["n"] for x in o}
+        if len(names) == 2 and names <= four:
+            four_shared += 1
+        if len(o) == 1 and o[0]["n"] in four:
+            a, b = e
+            mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            for nm, es in four_edges.items():
+                if nm == o[0]["n"]:
+                    continue
+                if any(_seg_dist(mid, x, y) <= 0.32 for x, y in es):
+                    near_miss += 1
+                    break
+    check(four_shared >= 30 and near_miss == 0,
+          f"v1.1.1 경주·울주·청도·밀양 경계: 정확 공유 {four_shared}변 · 0.32 이내 미세 이중 {near_miss}변")
+    # 용접 후 전국 잔여 미세 이중(0.32 이내) — 용접 전 616변 → 30변 이하
+    near_all = 0
+    single_e = [e for e, o in reg_edges.items() if len(o) == 1]
+    grid = {}
+    for e in reg_edges:
+        for gx in range(int(min(e[0][0], e[1][0]) // 4), int(max(e[0][0], e[1][0]) // 4) + 1):
+            for gy in range(int(min(e[0][1], e[1][1]) // 4), int(max(e[0][1], e[1][1]) // 4) + 1):
+                grid.setdefault((gx, gy), []).append(e)
+    for e in single_e:
+        a, b = e
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        own = reg_edges[e][0]["n"]
+        hit = False
+        for gx in range(int((mid[0] - 0.35) // 4), int((mid[0] + 0.35) // 4) + 1):
+            for gy in range(int((mid[1] - 0.35) // 4), int((mid[1] + 0.35) // 4) + 1):
+                for e2 in grid.get((gx, gy), []):
+                    if e2 == e or all(o["n"] == own for o in reg_edges[e2]):
+                        continue
+                    if _seg_dist(mid, e2[0], e2[1]) <= 0.32:
+                        hit = True
+                        break
+                if hit:
+                    break
+            if hit:
+                break
+        if hit:
+            near_all += 1
+    check(near_all <= 32, f"v1.1.1 전국 잔여 미세 이중(0.32 이내) {near_all}변 (v1.1.0 616변 → 용접 후)")
+    check("# v1.1.1" in kr or "v1.1.1" in kr, "kr-sigungu.js 주석: v1.1.1 토폴로지 용접 표기")
+    check("v1.1.1: provinces[].d 는 251개 구역 경계 선분에서 직접 파생" in html, "index.html: 시·도 외곽선 파생 주석")
 
     for cond, label in checks:
         print(("  ✓ " if cond else "  ✗ ") + label)

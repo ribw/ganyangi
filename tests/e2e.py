@@ -785,6 +785,49 @@ def main():
         check(uz["z"] >= 1.8 and uz["wj"] != "none" and "울주군" in uz["vis"], "울주군 선택 확대 → 울주군 라벨 표시", uz)
         check(len(uz["pv"]) == 0 and "울산" not in uz["vis"], "확대 상태에서 시·도 라벨('울산')이 울주군을 가리지 않음", uz["pv"])
         check(st(pg, "S.mapSel") == "26310" and pg.locator(".region-card h3").inner_text() == "울주군", "울주군 선택 카드")
+        # ---- v1.1.1: 지도 토폴로지 — 시·도 외곽선을 시·군·구 경계에서 파생(이중선 0) · 경주–울주–청도–밀양 확대 캡처 ----
+        print("\n[I-111] v1.1.1 지도 이중선 제거 — 시·도 외곽선 = 시·군·구 경계(좌표 0.00 일치)")
+        topo = pg.evaluate("""() => {
+          const segs = (d) => {
+            const out = [];
+            d.split('Z').forEach(p => {
+              const nums = (p.match(/[0-9.]+/g) || []).map(Number);
+              const pts = [];
+              for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+              for (let i = 0; i < pts.length; i++) {
+                const a = pts[i], b = pts[(i + 1) % pts.length];
+                const lo = (a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1])) ? a : b;
+                const hi = (lo === a) ? b : a;
+                out.push(lo[0] + ',' + lo[1] + '|' + hi[0] + ',' + hi[1]);
+              }
+            });
+            return out;
+          };
+          const regE = new Set();
+          document.querySelectorAll('#mapSvg .map-region').forEach(p => segs(p.getAttribute('d')).forEach(x => regE.add(x)));
+          let tot = 0, miss = 0;
+          document.querySelectorAll('#mapSvg .map-prov').forEach(p => segs(p.getAttribute('d')).forEach(x => { tot++; if (!regE.has(x)) miss++; }));
+          return { tot, miss, prov: document.querySelectorAll('#mapSvg .map-prov').length };
+        }""")
+        check(topo["prov"] == 17 and topo["tot"] > 2500 and topo["miss"] == 0,
+              f"v1.1.1 시·도 외곽선 변 {topo['tot']}개 전부 시·군·구 경계 변과 좌표 일치(불일치 {topo['miss']} · 오차 0.00px)", topo)
+        SHOT111 = pathlib.Path("/workspace/screenshots/unifl/v1.1.1")
+        SHOT111.mkdir(parents=True, exist_ok=True)
+        pg.evaluate("""() => { const S = Unifl.S; S.mapSel = null; S.state.settings.theme = 'glass';
+          S.mapZoom = 3.6; S.mapTx = 195 / 0.7647058823529411 - 352 * 3.6; S.mapTy = (400 - 152) / 0.7647058823529411 - 299 * 3.6;
+          Unifl.render(); }""")
+        pg.wait_for_timeout(400)
+        z111 = pg.evaluate("""() => { const vis = Array.from(document.querySelectorAll('#mapSvg .map-label')).filter(t => t.style.display !== 'none').map(t => t.textContent);
+          const pv = Array.from(document.querySelectorAll('#mapSvg .map-prov-label')).filter(t => t.style.display !== 'none').map(t => t.textContent);
+          const wj = document.querySelector('#mapSvg .map-label[data-key="26310"]');
+          return { z: Unifl.S.mapZoom, pv, wjv: wj && wj.style.display !== 'none', hasGj: vis.indexOf('경주시') >= 0, hasUj: vis.indexOf('울주군') >= 0 }; }""")
+        check(len(z111["pv"]) == 0 and z111["wjv"] and z111["hasGj"] and z111["hasUj"],
+              "v1.1.1 확대(z≈3.6): 시·도 라벨 0(울산·대구·부산·인천 등 숨김) · 경주시·울주군 라벨 표시", z111)
+        pg.screenshot(path=str(SHOT111 / "e2e_kr_gyeongju_ulsan_zoom.png"))
+        pg.evaluate("() => { Unifl.S.mapSel = '26310'; Unifl.render(); }")
+        pg.wait_for_timeout(200)
+        pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
+        print("\n[I-111 end]")
         pg.click('[data-act="map-deselect"]'); pg.wait_for_timeout(200)
         pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
         # 청송군 탭
@@ -1193,7 +1236,7 @@ def main():
         path = dl.value.path()
         raw = pathlib.Path(path).read_text(encoding="utf-8")
         backup = json.loads(raw)
-        check(backup.get("app") == "couple-unifl" and backup.get("version") == "1.1.0" and len(backup["state"]["blocks"]) == 18, "JSON 내보내기 (v1.1.0 · 18블록)")
+        check(backup.get("app") == "couple-unifl" and backup.get("version") == "1.1.1" and len(backup["state"]["blocks"]) == 18, "JSON 내보내기 (v1.1.1 · 18블록)")
         check("data:image" not in raw and "base64" not in raw, "JSON 내보내기는 메타데이터만(사진 원본 base64 없음)")
         # 새로고침 후 배경 사진(IndexedDB) 유지 확인
         pg.reload()
@@ -1969,7 +2012,7 @@ def main():
             sw_ok = False
         check(sw_ok, "SW 등록·활성화(skipWaiting)·clients.claim → 페이지 제어")
         keysW = pgW.evaluate("async () => (await caches.keys())")
-        check("unifl-v1.1.0" in keysW, "새 캐시 unifl-v1.1.0 생성", keysW)
+        check("unifl-v1.1.1" in keysW, "새 캐시 unifl-v1.1.1 생성", keysW)
         pgW.evaluate("() => { window.__swMark = 'before'; }")
         pgW.evaluate("() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))")
         reloadedW = True
@@ -1978,7 +2021,7 @@ def main():
         except Exception:
             reloadedW = False
         check(reloadedW, "controllerchange → 한 번 자동 새로고침 (최신 화면)")
-        check(pgW.evaluate("() => Unifl.Core.VERSION") == "1.1.0", "새로고침 후 최신 버전 1.1.0")
+        check(pgW.evaluate("() => Unifl.Core.VERSION") == "1.1.1", "새로고침 후 최신 버전 1.1.1")
         pgW.wait_for_timeout(800)
         check(pgW.evaluate("() => !!navigator.serviceWorker.controller && window.__swMark === undefined"), "재로딩 루프 없음 (1회만 새로고침)")
         ctxW.close()
