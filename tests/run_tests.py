@@ -165,7 +165,7 @@ def main():
     purposes = {(i.get("sizes"), i.get("purpose")) for i in manifest.get("icons", [])}
     check(("512x512", "any") in purposes and ("512x512", "maskable") in purposes, "manifest any + maskable 512 아이콘")
     check("<title>가냥이 키우기</title>" in html, "<title> 가냥이 키우기")
-    check("unifl-v1.0.2" in sw, "sw.js 캐시 이름 unifl-v1.0.2")
+    check("unifl-v1.0.3" in sw, "sw.js 캐시 이름 unifl-v1.0.3")
     for asset in ["index.html", "manifest.json", "data/kr-sigungu.js", "data/world-countries.js", "icon-512-maskable.png"]:
         check(asset in sw, f"sw.js 프리캐시에 {asset}")
     check("cache.match" in sw and "fetch(req)" in sw, "sw.js 캐시 우선 + 백그라운드 갱신")
@@ -233,10 +233,10 @@ def main():
     check(bool(r21070) and r21070[0]["n"] == "남구", "부산 21070 남구는 그대로")
 
     # 4-4-2. v1.0.1 UI/테마 정적 검사
-    check("var VERSION = '1.0.2'" in html, "Core VERSION = 1.0.2")
+    check("var VERSION = '1.0.3'" in html, "Core VERSION = 1.0.3")
     check('name="color-scheme" content="only light"' in html, "Chrome 자동 다크(강제 다크) 차단 meta color-scheme")
     check(".map-prov {" in html and ".map-prov-label" in html and ".map-cont-label" in html, "지도 시·도 외곽선·대륙/시·도 라벨 CSS")
-    check("map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .9" in html, "지도 경계선 선명한 stroke-width·색 변수")
+    check(".map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .7; vector-effect: non-scaling-stroke" in html, "지도 경계선 0.7px non-scaling-stroke·색 변수")
     check(html.count("--map-stroke:") >= 6 and "--map-stroke: #FFFFFF" not in html, "6개 테마 모두 뚜렷한 지도 경계색")
     check("map-searchbar" in html and "지역 검색 · 시·도 선택" in html and "나라 검색" in html, "지도 상단 [지역 검색·시·도 선택] / [나라 검색] 시트")
     check("mapSearchListHtml" in html and "data-act=\"ms-pick\"" in html and "data-act=\"ms-pv\"" in html, "지역/나라 검색 → 포커스 선택")
@@ -296,6 +296,27 @@ def main():
     check("'링크 있는 누구나(보기)'" in readme or "링크 있는 누구나" in readme, "README: 사진 Drive '링크 있는 누구나(보기)' 공유 경계 명시")
     check("메타데이터만" in readme and "사진 원본" in readme, "README: JSON 내보내기는 메타데이터만(사진 원본 없음) 명시")
     check("평문" in readme and "localStorage" in readme, "README: 기기 토큰 localStorage 평문 저장 한계 명시")
+
+    # 4-8. v1.0.3 · 지도 선 굵기 일정 · 선택 강조 · 자유 제스처(핀치·드래그·더블탭·휠)
+    check(".map-prov { fill: none; stroke: var(--map-prov); stroke-width: 1.3; vector-effect: non-scaling-stroke" in html, "시·도 외곽선 1.3px non-scaling-stroke CSS")
+    check(".map-hi { fill: none; stroke: var(--accent); stroke-width: 2.2; vector-effect: non-scaling-stroke" in html, "선택 강조 .map-hi: 포인트 컬러 2.2px non-scaling-stroke CSS")
+    lbl_css = html[html.index(".map-label {"):html.index(".map-label.anchor-start")]
+    check("calc(var(--lbl, 10.5px) * .16)" in lbl_css and "non-scaling-stroke" not in lbl_css, "지역 라벨 halo: non-scaling-stroke 제거 · font-size 에 비례(0.16em)")
+    prov_lbl_css = html[html.index(".map-prov-label {"):html.index(".map-cont-label {")]
+    cont_lbl_css = html[html.index(".map-cont-label {"):].split("}")[0]
+    check("non-scaling-stroke" not in prov_lbl_css and "calc(var(--lbl, 10.5px) * .18)" in prov_lbl_css, "시·도 라벨 halo 도 font-size 에 비례(0.18em)")
+    check("non-scaling-stroke" not in cont_lbl_css and "calc(var(--lbl, 10.5px) * .14)" in cont_lbl_css, "대륙 라벨 halo 도 font-size 에 비례(0.14em)")
+    check('class="map-hi"' in html and "selD" in html and "hi +\n    (labels" in html, "mapSvgInner: 선택 지역 .map-hi 오버레이(시·도 선 위 · 라벨 아래)")
+    check("MAP_MIN_ZOOM = 1, MAP_MAX_ZOOM = 8" in html and "MAP_DRAG_PX = 7" in html and "MAP_DBL_MS" in html and "MAP_TAP_WAIT_MS" in html, "지도 제스처 상수(1×~8× · 드래그 7px · 더블탭 구분 시간)")
+    check("startPinch" in html and "pointerdown" in html and "pointermove" in html and "pointerup" in html and "pointercancel" in html, "Pointer Events 기반 멀티포인터 핀치·드래그")
+    check("function zoomAtPoint" in html and "function mapViewPoint" in html and "Math.exp(-dy * 0.0016)" in html, "휠 줌: 커서 기준 zoomAtPoint")
+    check("svg.classList.add('dragging')" in html and "cancelled || d.moved" in html and "var d = drag; drag = null;" in html, "드래그(≥7px) 후 손을 떼도 지역 선택 차단")
+    check("MAP_DBL_RESET_Z" in html and "if (S.mapZoom >= MAP_DBL_RESET_Z) mapFit();" in html, "최대치(8×) 근처 더블탭 → 1× 전체 보기 복귀")
+    check('tabindex="0"' in html and 'aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight + - 0"' in html and "svg.addEventListener('keydown'" in html, "지도 키보드 접근성(tabindex · 화살표 · ＋/－ · 0)")
+    check("touch-action: none; -webkit-user-select: none" in html and "svg.dragging" in html, "지도 SVG touch-action none · 텍스트 선택 방지 · 드래그 커서")
+    check("var s = Math.min(1, Math.max(0, z - 1));" in html and "txMin = W / 2 - cxMax * z" in html, "패닝 클램프: 확대 시 가장자리를 화면 중앙까지 여유 있게")
+    check("unitPx()" in html and "S.mapTx = drag.tx + dx / u" in html, "드래그 패닝 1:1(확대 배율 보정)")
+    check("function applyMapTransform" in html and "var grow = 1 + 0.12" in html and "var pad = 0.6;" in html, "라벨 화면 크기 일정 · 확대 시 약간 확대 · 겹침 여백 유지")
 
     for cond, label in checks:
         print(("  ✓ " if cond else "  ✗ ") + label)

@@ -122,6 +122,46 @@ def click_region(pg, key):
     pg.wait_for_timeout(350)
 
 
+def ptouch(pg, typ, pid, x, y):
+    """합성 PointerEvent(touch) 를 SVG 에 보낸다 — 핀치(2포인터)·큰 드래그 검증용."""
+    pg.evaluate("""([typ, pid, x, y]) => {
+      const svg = document.getElementById('mapSvg');
+      svg.dispatchEvent(new PointerEvent(typ, { pointerId: pid, pointerType: 'touch', isPrimary: pid === 11 || pid === 41,
+        clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, buttons: typ === 'pointerup' || typ === 'pointercancel' ? 0 : 1 }));
+    }""", [typ, pid, x, y])
+
+
+def tap_at(pg, x, y, pid=51):
+    """한 지점을 탭 — elementFromPoint 대상에 pointerdown/up 을 보낸다."""
+    pg.evaluate("""([x, y, pid]) => {
+      const el = document.elementFromPoint(x, y) || document.getElementById('mapSvg');
+      const mk = (typ) => new PointerEvent(typ, { pointerId: pid, pointerType: 'touch', isPrimary: true,
+        clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, buttons: typ === 'pointerup' ? 0 : 1 });
+      el.dispatchEvent(mk('pointerdown')); el.dispatchEvent(mk('pointerup'));
+    }""", [x, y, pid])
+
+
+def content_at(pg, x, y):
+    """화면 좌표 (x,y) 아래의 지도 콘텐츠 좌표(현재 줌·이동 상태 기준)."""
+    return pg.evaluate("""([x, y]) => {
+      const svg = document.getElementById('mapSvg'); const S = Unifl.S;
+      const p = svg.createSVGPoint(); p.x = x; p.y = y;
+      const v = p.matrixTransform(svg.getScreenCTM().inverse());
+      return { cx: (v.x - S.mapTx) / S.mapZoom, cy: (v.y - S.mapTy) / S.mapZoom, z: S.mapZoom };
+    }""", [x, y])
+
+
+def safe_region_point(pg, x0=60, x1=320, y0=240, y1=510):
+    """가려지지 않은 안전 영역에서 실제 지도 폴리곤 위의 화면 좌표를 찾는다."""
+    return pg.evaluate("""([x0, x1, y0, y1]) => {
+      for (let y = y0; y <= y1; y += 12) for (let x = x0; x <= x1; x += 12) {
+        const el = document.elementFromPoint(x, y);
+        if (el && el.classList && el.classList.contains('map-region')) return { x: x, y: y, key: el.getAttribute('data-key') };
+      }
+      return null;
+    }""", [x0, x1, y0, y1])
+
+
 def choose_file(pg, selector, files, until=None):
     with pg.expect_file_chooser() as fc:
         pg.click(selector)
@@ -136,6 +176,12 @@ def choose_file(pg, selector, files, until=None):
 def main():
     serve()
     errors = []
+    # 날짜 의존 테스트를 위해 오늘(KST) 기준 값을 계산한다
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    _kst = _dt.now(_tz(_td(hours=9))).date()
+    TODAY_YMD = _kst.isoformat()
+    ANNIV_YMD = (_kst - _td(days=362)).isoformat()
+    WK_KO = ["월", "화", "수", "목", "금", "토", "일"][_kst.weekday()]
     with sync_playwright() as p:
         b = p.chromium.launch(args=["--no-sandbox"])
 
@@ -191,10 +237,10 @@ def main():
         print("\n[B] 디데이 · 커플 캘린더")
         pg.click('[data-blk="dday"] .chead')
         pg.wait_for_timeout(250)
-        pg.fill("#annivInput", "2026-01-01")
+        pg.fill("#annivInput", ANNIV_YMD)
         pg.click('[data-act="save-anniv"]')
         pg.wait_for_timeout(200)
-        check("D+362" in pg.inner_text("#view"), "만난 날 저장 → D+362 자동 계산")
+        check("D+362" in pg.inner_text("#view"), "만난 날 저장 → D+362 자동 계산", ANNIV_YMD)
         pg.click('[data-act="dday-add"]')
         pg.wait_for_timeout(200)
         pg.fill("#fTitle", "우리 100일 여행")
@@ -584,8 +630,8 @@ def main():
         pl = pg.evaluate("() => Array.from(document.querySelectorAll('#mapSvg .map-prov-label')).filter(t => t.style.display !== 'none').map(t => t.textContent)")
         check(len(pl) >= 8 and "경북" in pl and "제주" in pl, "전체 보기에서도 시·도 이름 라벨 표시", pl)
         check(pg.locator('.map-searchbar').count() == 1 and "지역 검색" in pg.inner_text('.map-searchbar'), "지도 상단 [지역 검색 · 시·도 선택] 버튼")
-        mst = pg.evaluate("() => { const p = document.querySelector('#mapSvg .map-region'); const cs = getComputedStyle(p); const cp = getComputedStyle(document.querySelector('#mapSvg .map-prov')); return { stroke: cs.stroke, fill: cs.fill, sw: parseFloat(cs.strokeWidth), provW: parseFloat(cp.strokeWidth), provStroke: cp.stroke }; }")
-        check(mst["stroke"] != mst["fill"] and mst["sw"] >= 0.9 and mst["provW"] > mst["sw"] and mst["provStroke"] != mst["fill"], "시·군·구 경계선(≥0.9px) · 시·도 외곽선(더 굵게)이 랜드 색과 다른 선명한 색", mst)
+        mst = pg.evaluate("() => { const p = document.querySelector('#mapSvg .map-region'); const cs = getComputedStyle(p); const cp = getComputedStyle(document.querySelector('#mapSvg .map-prov')); return { stroke: cs.stroke, fill: cs.fill, sw: parseFloat(cs.strokeWidth), rve: cs.vectorEffect, provW: parseFloat(cp.strokeWidth), pve: cp.vectorEffect, provStroke: cp.stroke }; }")
+        check(mst["stroke"] != mst["fill"] and 0.6 <= mst["sw"] <= 0.8 and 1.2 <= mst["provW"] <= 1.4 and mst["provW"] > mst["sw"] and mst["provStroke"] != mst["fill"] and mst["rve"] == mst["pve"] == "non-scaling-stroke", "시·군·구 경계선(0.6~0.8px) · 시·도 외곽선(1.2~1.4px) 비례 굵기·non-scaling-stroke·랜드 색과 다른 선명한 색", mst)
         pg.click('[data-act="map-search"]')
         pg.wait_for_timeout(300)
         check("지역 검색" in pg.inner_text('.sheet h3') and pg.locator('.sheet [data-act="ms-pv"]').count() == 18, "지역 검색 시트: 시·도 칩 17 + 전체")
@@ -631,9 +677,9 @@ def main():
         check(st(pg, "S.mapSel") == "37330", "지역 탭 → 선택")
         check(pg.locator(".region-card h3").inner_text() == "청송군", "하단 유리 카드 지역명")
         check("미방문" in pg.inner_text(".region-card .badge"), "미방문 배지")
-        check(pg.locator('#mapSvg .map-region.sel[data-key="37330"]').count() == 1, "선택 지역 진네이비 테두리(.sel)")
-        sw = pg.evaluate("() => getComputedStyle(document.querySelector('#mapSvg .map-region.sel')).strokeWidth")
-        check(sw in ("3px", "3"), "선택 테두리 굵기 3px", sw)
+        check(pg.locator('#mapSvg .map-region.sel[data-key="37330"]').count() == 1 and pg.locator('#mapSvg .map-hi[data-key="37330"]').count() == 1, "선택 지역 .sel 클래스 + 최상위 강조 오버레이(.map-hi)")
+        sw = pg.evaluate("() => { const hi = document.querySelector('#mapSvg .map-hi'); const cs = hi ? getComputedStyle(hi) : null; return cs ? { w: parseFloat(cs.strokeWidth), ve: cs.vectorEffect, fill: cs.fill } : null; }")
+        check(bool(sw) and 1.9 <= sw["w"] <= 2.5 and sw["ve"] == "non-scaling-stroke" and sw["fill"] == "none", "선택 강조 테두리: 포인트 컬러 ~2.2px non-scaling-stroke (fill none)", sw)
         # 대표 사진 추가 → 폴리곤 pattern 채우기
         choose_file(pg, '.region-card [data-act="rc-photo"]', [IMG1], until="() => !!(Unifl.S.state.krmap['37330'] && Unifl.S.state.krmap['37330'].photo)")
         check(st(pg, "Object.keys(S.state.krmap).length") == 1, "대표 사진 등록 → 지역 기록")
@@ -738,6 +784,228 @@ def main():
         pg.click('[data-act="map-scope"][data-v="kr"]')
         pg.wait_for_timeout(300)
 
+        # ================= I2. v1.0.3: 지도 선 굵기 일정 · 선택 강조 · 자유 제스처 =================
+        print("\n[I2] v1.0.3 지도 선 굵기 일정 · 선택 강조 · 핀치/드래그/더블탭/휠")
+        SHOT = pathlib.Path("/workspace/screenshots/unifl/v1.0.3")
+        SHOT.mkdir(parents=True, exist_ok=True)
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(200)
+        line0 = pg.evaluate("""() => {
+          const r = getComputedStyle(document.querySelector('#mapSvg .map-region'));
+          const p = getComputedStyle(document.querySelector('#mapSvg .map-prov'));
+          return { rw: parseFloat(r.strokeWidth), rve: r.vectorEffect, pw: parseFloat(p.strokeWidth), pve: p.vectorEffect,
+                   ctm: document.getElementById('mapSvg').getScreenCTM().a, z: Unifl.S.mapZoom };
+        }""")
+        check(line0["rve"] == "non-scaling-stroke" and 0.6 <= line0["rw"] <= 0.8, "시·군·구 경계 0.6~0.8px · non-scaling-stroke", line0)
+        check(line0["pve"] == "non-scaling-stroke" and 1.2 <= line0["pw"] <= 1.4, "시·도 외곽선 1.2~1.4px · non-scaling-stroke", line0)
+        check(line0["pw"] - line0["rw"] <= 0.8, "시·도 vs 시·군·구 굵기 차이 완만(≤0.8px)", line0)
+        for _ in range(3):
+            pg.click('[data-act="map-zin"]')
+            pg.wait_for_timeout(80)
+        pg.wait_for_timeout(200)
+        line1 = pg.evaluate("""() => {
+          const svg = document.getElementById('mapSvg'), view = document.getElementById('mapViewport');
+          const g = getComputedStyle(document.querySelector('#mapSvg .map-region'));
+          const gv = getComputedStyle(document.querySelector('#mapSvg .map-prov'));
+          const vis = Array.from(svg.querySelectorAll('.map-label')).filter(x => x.style.display !== 'none');
+          const t = vis[0]; const ts = t ? getComputedStyle(t) : null; const ga = view.getScreenCTM().a;
+          return { z: Unifl.S.mapZoom, rw: parseFloat(g.strokeWidth), pw: parseFloat(gv.strokeWidth),
+            ctm: svg.getScreenCTM().a, ga: ga, nvis: vis.length,
+            lblScreen: ts ? parseFloat(ts.fontSize) * ga : null, haloRatio: ts ? parseFloat(ts.strokeWidth) / parseFloat(ts.fontSize) : null,
+            haloVE: ts ? ts.vectorEffect : null };
+        }""")
+        check(line1["z"] > 2.5 and abs(line1["z"] - 1.45 ** 3) < 0.05 and abs(line1["rw"] - line0["rw"]) < 0.001 and abs(line1["pw"] - line0["pw"]) < 0.001,
+              "확대(z≈3)해도 경계선 굵기 동일(화면 px 고정)", line1)
+        check(line1["ctm"] == line0["ctm"] and line1["ga"] / line0["ctm"] > 2.5, "확대 배율만 CTM 에 반영(경계선은 non-scaling)", (line0["ctm"], line1["ga"]))
+        check(line1["lblScreen"] is not None and 8.5 <= line1["lblScreen"] <= 12.5 and 0.1 <= line1["haloRatio"] <= 0.22 and line1["haloVE"] != "non-scaling-stroke",
+              "라벨: 화면 글자 크기 ~10px 일정 · halo 는 글자에 비례(≈0.16em, non-scaling 아님)", line1)
+        ov = pg.evaluate("""() => {
+          const svg = document.getElementById('mapSvg');
+          const labs = Array.from(svg.querySelectorAll('.map-label, .map-prov-label')).filter(t => t.style.display !== 'none');
+          const boxes = labs.map(t => { const b = t.getBBox(); return [b.x, b.y, b.x + b.width, b.y + b.height, t.textContent]; });
+          const hits = [];
+          for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i], b = boxes[j];
+            const ox = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), oy = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+            if (ox > 0.4 && oy > 0.4) hits.push([a[4], b[4]]);
+          }
+          return { n: labs.length, hits: hits.slice(0, 4), nh: hits.length };
+        }""")
+        check(ov["n"] >= 40 and ov["nh"] == 0, "확대 상태 라벨 겹침 0건", ov)
+        pg.screenshot(path=str(SHOT / "e2e_kr_zoom_labels.png"))
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(200)
+
+        # (휠) 커서 지점을 고정한 휠 줌
+        wc0 = content_at(pg, 195, 430)
+        pg.mouse.move(195, 430)
+        pg.mouse.wheel(0, -600)
+        pg.wait_for_timeout(200)
+        wc1 = content_at(pg, 195, 430)
+        check(wc1["z"] > 1.25 and abs(wc1["cx"] - wc0["cx"]) < 1.5 and abs(wc1["cy"] - wc0["cy"]) < 1.5,
+              "마우스 휠 줌: 커서 아래 지점 고정한 채 확대", (wc0, wc1))
+        pg.mouse.wheel(0, 1500)
+        pg.wait_for_timeout(200)
+        check(st(pg, "S.mapZoom") == 1 and st(pg, "S.mapTx") == 0 and st(pg, "S.mapTy") == 0, "휠 축소 → 최소 1× 클램프 · 전체 보기", st(pg, "S.mapZoom"))
+
+        # (핀치) 두 손가락: 중심점 고정 · 거리 비율 확대 · 1×~8× 클램프
+        anc = content_at(pg, 195, 430)
+        ptouch(pg, "pointerdown", 11, 145, 430)
+        ptouch(pg, "pointerdown", 12, 245, 430)
+        ptouch(pg, "pointermove", 11, 95, 430)
+        ptouch(pg, "pointermove", 12, 295, 430)
+        pg.wait_for_timeout(80)
+        pin1 = content_at(pg, 195, 430)
+        check(abs(pin1["z"] - 2) < 0.06, "핀치 줌: 두 손가락 거리 2배 → 약 2× 확대", pin1["z"])
+        check(abs(pin1["cx"] - anc["cx"]) < 1.5 and abs(pin1["cy"] - anc["cy"]) < 1.5, "핀치 줌: 두 손가락 중심점 아래 지점 고정", (anc, pin1))
+        ptouch(pg, "pointermove", 11, -205, 430)
+        ptouch(pg, "pointermove", 12, 595, 430)
+        pg.wait_for_timeout(80)
+        check(abs(st(pg, "S.mapZoom") - 8) < 0.01, "핀치 줌 최대 8× 클램프", st(pg, "S.mapZoom"))
+        ptouch(pg, "pointermove", 11, 193, 430)
+        ptouch(pg, "pointermove", 12, 197, 430)
+        pg.wait_for_timeout(80)
+        check(st(pg, "S.mapZoom") == 1 and st(pg, "S.mapTx") == 0 and st(pg, "S.mapTy") == 0, "핀치 축소 최소 1× 클램프 · 전체 보기 복귀", st(pg, "S.mapZoom"))
+        ptouch(pg, "pointerup", 11, 193, 430)
+        ptouch(pg, "pointerup", 12, 197, 430)
+        pg.wait_for_timeout(350)
+        check(st(pg, "S.mapSel") is None, "핀치 제스처로는 지역이 선택되지 않음", st(pg, "S.mapSel"))
+
+        # (더블탭) 같은 지점을 빠르게 두 번 탭 → 그 지점 중심 2× · 선택 없음
+        rp = safe_region_point(pg)
+        check(bool(rp), "안전 영역에서 지역 폴리곤 위 탭 지점 확보", rp)
+        dt0 = content_at(pg, rp["x"], rp["y"])
+        tap_at(pg, rp["x"], rp["y"], 51)
+        pg.wait_for_timeout(90)
+        tap_at(pg, rp["x"], rp["y"], 52)
+        pg.wait_for_timeout(320)
+        dt1 = content_at(pg, rp["x"], rp["y"])
+        check(abs(dt1["z"] - 2) < 0.06 and st(pg, "S.mapSel") is None, "더블탭 → 탭한 지점 중심 2× 확대 · 지역 선택 없음", (dt0, dt1, st(pg, "S.mapSel")))
+        check(abs(dt1["cx"] - dt0["cx"]) < 1.5 and abs(dt1["cy"] - dt0["cy"]) < 1.5, "더블탭 확대: 탭한 지점 고정", (dt0, dt1))
+        tap_at(pg, rp["x"], rp["y"], 53)
+        pg.wait_for_timeout(420)
+        check(st(pg, "S.mapSel") == rp["key"] and pg.locator(".region-card").count() == 1, "단일 탭 → 지역 선택(하단 카드 열림)", (st(pg, "S.mapSel"), rp["key"]))
+        pg.click('[data-act="map-deselect"]')
+        pg.wait_for_timeout(200)
+        # 최대치(8×) 근처에서 더블탭 → 1× 전체 보기 복귀
+        ptouch(pg, "pointerdown", 41, 100, 430)
+        ptouch(pg, "pointerdown", 42, 290, 430)
+        ptouch(pg, "pointermove", 41, -605, 430)
+        ptouch(pg, "pointermove", 42, 995, 430)
+        ptouch(pg, "pointerup", 41, -605, 430)
+        ptouch(pg, "pointerup", 42, 995, 430)
+        pg.wait_for_timeout(120)
+        check(abs(st(pg, "S.mapZoom") - 8) < 0.01, "더블탭 확인용 8× 도달", st(pg, "S.mapZoom"))
+        tap_at(pg, 195, 430, 54)
+        pg.wait_for_timeout(90)
+        tap_at(pg, 195, 430, 55)
+        pg.wait_for_timeout(320)
+        check(st(pg, "S.mapZoom") == 1 and st(pg, "S.mapTx") == 0 and st(pg, "S.mapTy") == 0, "최대치(8×) 근처 더블탭 → 1× 전체 보기 복귀", st(pg, "S.mapZoom"))
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(150)
+
+        # (드래그) 손가락 1:1 패닝 · 7px 이상 드래그는 선택 오발 방지
+        pg.click('[data-act="map-zin"]')
+        pg.wait_for_timeout(70)
+        pg.click('[data-act="map-zin"]')
+        pg.wait_for_timeout(200)
+        rp2 = safe_region_point(pg, 70, 320, 250, 500)
+        dr0 = pg.evaluate("() => ({ tx: Unifl.S.mapTx, ty: Unifl.S.mapTy, z: Unifl.S.mapZoom, k: document.getElementById('mapSvg').getScreenCTM().a, sel: Unifl.S.mapSel })")
+        pg.mouse.move(rp2["x"], rp2["y"])
+        pg.mouse.down()
+        pg.mouse.move(rp2["x"] - 40, rp2["y"] - 30, steps=6)
+        pg.mouse.up()
+        pg.wait_for_timeout(350)
+        dr1 = pg.evaluate("() => ({ tx: Unifl.S.mapTx, ty: Unifl.S.mapTy, z: Unifl.S.mapZoom, k: document.getElementById('mapSvg').getScreenCTM().a, sel: Unifl.S.mapSel })")
+        sdx = (dr1["tx"] - dr0["tx"]) * dr0["z"] * dr0["k"]
+        sdy = (dr1["ty"] - dr0["ty"]) * dr0["z"] * dr0["k"]
+        check(abs(sdx + 40) < 1.5 and abs(sdy + 30) < 1.5, "드래그 패닝: 손가락 이동량과 지도 이동 1:1(확대 배율 보정)", (round(sdx, 1), round(sdy, 1)))
+        check(dr1["sel"] is None, "7px 이상 드래그 후 손을 떼도 지역을 선택하지 않음", dr1["sel"])
+
+        # (패닝 한계) 확대 시 각 가장자리를 화면 중앙까지 끌어올 수 있다
+        ptouch(pg, "pointerdown", 21, 300, 420)
+        ptouch(pg, "pointermove", 21, -4000, 420)
+        ptouch(pg, "pointerup", 21, -4000, 420)
+        pr = pg.evaluate("() => ({ tx: Unifl.S.mapTx, ty: Unifl.S.mapTy, z: Unifl.S.mapZoom })")
+        check(abs(510 * pr["z"] + pr["tx"] - 255) < 0.05, "패닝 여유(동쪽): 포항·울릉도가 화면 중앙까지", pr)
+        ptouch(pg, "pointerdown", 22, 300, 420)
+        ptouch(pg, "pointermove", 22, 300, -4000)
+        ptouch(pg, "pointerup", 22, 300, -4000)
+        pb = pg.evaluate("() => ({ tx: Unifl.S.mapTx, ty: Unifl.S.mapTy, z: Unifl.S.mapZoom })")
+        check(abs(555 * pb["z"] + pb["ty"] - 277.5) < 0.05, "패닝 여유(남쪽): 제주가 화면 중앙까지", pb)
+        ptouch(pg, "pointerdown", 23, 100, 420)
+        ptouch(pg, "pointermove", 23, 4000, 420)
+        ptouch(pg, "pointerup", 23, 4000, 420)
+        pl = pg.evaluate("() => ({ tx: Unifl.S.mapTx, ty: Unifl.S.mapTy, z: Unifl.S.mapZoom })")
+        check(abs(pl["tx"] - 255) < 0.05, "패닝 여유(서쪽): 서해 끝이 화면 중앙까지", pl)
+        ptouch(pg, "pointerdown", 24, 100, 420)
+        ptouch(pg, "pointermove", 24, 100, 4000)
+        ptouch(pg, "pointerup", 24, 100, 4000)
+        pu = pg.evaluate("() => ({ tx: Unifl.S.mapTx, ty: Unifl.S.mapTy, z: Unifl.S.mapZoom })")
+        check(abs(pu["ty"] - 277.5) < 0.05, "패닝 여유(북쪽): 최북단이 화면 중앙까지", pu)
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(150)
+        pg.mouse.move(70, 300); pg.mouse.down(); pg.mouse.move(200, 420, steps=5); pg.mouse.up()
+        pg.wait_for_timeout(150)
+        check(st(pg, "S.mapTx") == 0 and st(pg, "S.mapTy") == 0, "1× 전체 보기에서는 패닝 고정(넘침 없음)", (st(pg, "S.mapTx"), st(pg, "S.mapTy")))
+
+        # (선택 강조) 포항시북구 선택 → 최상위 포인트 컬러 2.2px 오버레이
+        pg.click('[data-act="map-search"]')
+        pg.wait_for_timeout(280)
+        pg.fill('#srchInput', "포항시북구")
+        pg.wait_for_timeout(250)
+        pg.locator('#srchList [data-act="ms-pick"]').first.click()
+        pg.wait_for_timeout(600)
+        hi = pg.evaluate("""() => {
+          const svg = document.getElementById('mapSvg'); const hi = svg.querySelector('.map-hi');
+          const reg = svg.querySelector('.map-region.sel');
+          const kids = Array.from(document.getElementById('mapViewport').children).map(e => e.getAttribute('class') || '');
+          const cs = hi ? getComputedStyle(hi) : null;
+          const d = document.createElement('div'); d.style.color = 'var(--accent)'; document.body.appendChild(d);
+          const acc = getComputedStyle(d).color; d.remove();
+          return { key: hi && hi.getAttribute('data-key'), sel: reg && reg.getAttribute('data-key'), n: svg.querySelectorAll('.map-hi').length,
+            w: cs && parseFloat(cs.strokeWidth), ve: cs && cs.vectorEffect, fill: cs && cs.fill, pe: cs && cs.pointerEvents,
+            stroke: cs && cs.stroke, acc: acc, iHi: kids.findIndex(k => k.indexOf('map-hi') >= 0),
+            iProv: kids.findIndex(k => k.indexOf('map-provinces') >= 0), iLab: kids.findIndex(k => k.indexOf('map-labels') >= 0),
+            name: document.querySelector('.region-card h3') ? document.querySelector('.region-card h3').textContent : '' };
+        }""")
+        check(hi["key"] == "37012" and hi["sel"] == "37012" and hi["n"] == 1 and hi["name"] == "포항시북구", "포항시북구 선택 → .map-hi 강조 오버레이 1개 + .sel 클래스", hi)
+        check(1.9 <= hi["w"] <= 2.5 and hi["ve"] == "non-scaling-stroke" and hi["fill"] == "none" and hi["pe"] == "none", "강조 테두리 ~2.2px non-scaling-stroke · 테두리만 · 포인터 통과", hi)
+        check(hi["stroke"] == hi["acc"], "강조 테두리 색 = 테마 포인트 컬러(--accent)", (hi["stroke"], hi["acc"]))
+        check(hi["iHi"] > hi["iProv"] > 0 and hi["iLab"] > hi["iHi"], "강조 오버레이가 시·도 선 위·라벨 아래 최상위에 그려짐", hi)
+        pg.screenshot(path=str(SHOT / "e2e_kr_selected_pohang.png"))
+        pg.click('[data-act="map-deselect"]')
+        pg.wait_for_timeout(200)
+        check(pg.locator('#mapSvg .map-hi').count() == 0, "선택 해제 → 강조 오버레이 제거")
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(150)
+
+        # (세계 지도) 같은 선 굵기 · 선택 강조 · 패닝 여유
+        pg.click('[data-act="map-scope"][data-v="world"]')
+        pg.wait_for_timeout(350)
+        w0 = pg.evaluate("""() => { const r = getComputedStyle(document.querySelector('#mapSvg .map-region')); const labs = Array.from(document.querySelectorAll('#mapSvg .map-label')); const t = labs.find(x => x.style.display !== 'none'); const ts = t ? getComputedStyle(t) : null; const view = document.getElementById('mapViewport'); return { rw: parseFloat(r.strokeWidth), rve: r.vectorEffect, n: labs.length, lblScreen: ts ? parseFloat(ts.fontSize) * view.getScreenCTM().a : null, haloVE: ts ? ts.vectorEffect : null }; }""")
+        check(w0["rve"] == "non-scaling-stroke" and 0.6 <= w0["rw"] <= 0.8 and w0["n"] >= 170 and w0["lblScreen"] is not None and 7.5 <= w0["lblScreen"] <= 11.5 and w0["haloVE"] != "non-scaling-stroke", "세계 지도도 같은 0.7px non-scaling-stroke 경계 · 라벨 halo 비례", w0)
+        pg.mouse.move(195, 430)
+        pg.mouse.wheel(0, -1000)
+        pg.wait_for_timeout(200)
+        ptouch(pg, "pointerdown", 31, 200, 430)
+        ptouch(pg, "pointermove", 31, -6000, 430)
+        ptouch(pg, "pointerup", 31, -6000, 430)
+        wpan = pg.evaluate("() => ({ tx: Unifl.S.mapTx, ty: Unifl.S.mapTy, z: Unifl.S.mapZoom })")
+        check(wpan["z"] >= 2 and abs(1000 * wpan["z"] + wpan["tx"] - 500) < 0.05, "세계 지도 패닝 여유: 태평양 끝도 화면 중앙까지", wpan)
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(200)
+        click_region(pg, "392")
+        pg.wait_for_timeout(150)
+        whi = pg.evaluate("() => { const hi = document.querySelector('#mapSvg .map-hi'); const cs = hi ? getComputedStyle(hi) : null; return { key: hi && hi.getAttribute('data-key'), w: cs && parseFloat(cs.strokeWidth), name: document.querySelector('.region-card h3') ? document.querySelector('.region-card h3').textContent : '' }; }")
+        check(whi["key"] == "392" and 1.9 <= whi["w"] <= 2.5 and whi["name"] == "일본", "세계 지도: 나라 선택 → .map-hi 강조(일본)", whi)
+        pg.click('[data-act="map-deselect"]')
+        pg.wait_for_timeout(200)
+        pg.click('[data-act="map-fit"]')
+        pg.wait_for_timeout(150)
+        pg.click('[data-act="map-scope"][data-v="kr"]')
+        pg.wait_for_timeout(300)
+
         # ================= J. 설정 =================
         print("\n[J] 설정 · 테마 6종 · 배경 사진 · JSON · 초기화")
         pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
@@ -798,11 +1066,11 @@ def main():
         check(idb_left == 0, "전체 초기화 → 참조 안 되는 IndexedDB 사진 blob 정리", idb_left)
         pg.set_input_files("#jsonPick", str(path))
         pg.wait_for_timeout(400)
-        check(st(pg, "Object.keys(S.state.krmap).length") == 3 and st(pg, "S.state.settings.annivDate") == "2026-01-01", "JSON 가져오기 → 기록 복원", pg.evaluate("() => JSON.stringify({k: Object.keys(Unifl.S.state.krmap), anniv: Unifl.S.state.settings.annivDate, toast: document.getElementById('toast').textContent, bk: JSON.parse(localStorage.getItem('unifl.state.v1')||'{}').settings})"))
+        check(st(pg, "Object.keys(S.state.krmap).length") == 3 and st(pg, "S.state.settings.annivDate") == ANNIV_YMD, "JSON 가져오기 → 기록 복원", pg.evaluate("() => JSON.stringify({k: Object.keys(Unifl.S.state.krmap), anniv: Unifl.S.state.settings.annivDate, toast: document.getElementById('toast').textContent, bk: JSON.parse(localStorage.getItem('unifl.state.v1')||'{}').settings})"))
         check(st(pg, "!!S.state.bg.photo") is True and pg.locator("#bgLayer .bg-img").count() == 0, "JSON 백업은 사진 메타데이터만 복원(원본은 IndexedDB·Drive — 초기화 때 정리됨)")
         pg.reload()
         pg.wait_for_timeout(600)
-        check(st(pg, "S.state.settings.annivDate") == "2026-01-01", "새로고침 후 상태(localStorage) 유지")
+        check(st(pg, "S.state.settings.annivDate") == ANNIV_YMD, "새로고침 후 상태(localStorage) 유지")
 
         # 잘못된 서버 주소
         pg.click('#tabBar [data-act="go-tab"][data-v="settings"]')
@@ -1195,16 +1463,19 @@ def main():
         n_btn = pgO.locator('.big-cal td button.cal-btn[data-act="cal-day"]').count()
         n_td = pgO.locator('.big-cal td[data-act="cal-day"]').count()
         check(n_btn == 31 and n_td == 0, "큰 달력 날짜 셀: td 내부 실제 <button> 31개 (td 직접 클릭 0)", (n_btn, n_td))
-        b_today = pgO.locator('.big-cal button.cal-btn[data-ymd="2026-12-29"]')
-        check(b_today.get_attribute("aria-label") == "2026년 12월 29일 화요일, 일정 없음" and b_today.get_attribute("aria-pressed") == "true" and b_today.get_attribute("aria-current") == "date", "달력 오늘 버튼: aria-label(날짜+일정 없음)·aria-pressed=true·aria-current=date", b_today.get_attribute("aria-label"))
-        pgO.click('.big-cal button.cal-btn[data-ymd="2026-12-25"]')
+        b_today = pgO.locator('.big-cal button.cal-btn[data-ymd="' + TODAY_YMD + '"]')
+        exp_lbl = str(_kst.year) + "년 " + str(_kst.month) + "월 " + str(_kst.day) + "일 " + WK_KO + "요일, 일정 없음"
+        check(b_today.get_attribute("aria-label") == exp_lbl and b_today.get_attribute("aria-pressed") == "true" and b_today.get_attribute("aria-current") == "date", "달력 오늘 버튼: aria-label(날짜+일정 없음)·aria-pressed=true·aria-current=date", b_today.get_attribute("aria-label"))
+        sel_day = 25 if _kst.day != 25 else 24
+        sel_ymd = TODAY_YMD[:8] + ("%02d" % sel_day)
+        pgO.click('.big-cal button.cal-btn[data-ymd="' + sel_ymd + '"]')
         pgO.wait_for_timeout(250)
         pgO.click('[data-act="event-add"]')
         pgO.wait_for_timeout(250)
         pgO.fill("#fTitle", "성탄 데이트")
         pgO.click('form[data-form="event"] button[type="submit"]')
         pgO.wait_for_timeout(300)
-        b25 = pgO.locator('.big-cal button.cal-btn[data-ymd="2026-12-25"]')
+        b25 = pgO.locator('.big-cal button.cal-btn[data-ymd="' + sel_ymd + '"]')
         l25 = b25.get_attribute("aria-label") or ""
         check("일정 1개" in l25 and "성탄 데이트" in l25 and b25.get_attribute("aria-pressed") == "true", "날짜 선택+일정 추가 → aria-label 에 일정 요약 · aria-pressed=true", l25)
         check(ap('[data-act="cal-filter"][data-v="all"]') == "true" and ap('[data-act="cal-filter"][data-v="a"]') == "false", "캘린더 필터 칩 aria-pressed")
