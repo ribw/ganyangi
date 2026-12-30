@@ -4592,6 +4592,11 @@ function worldLabelMinz(c) {
   return 4.5;
 }
 function krProvMinz(p) { return (Number(p.a) || 0) >= 1400 ? 1 : 1.9; }
+/* v1.1.0: 확대 상태(zoom >= 1.8)에서는 시·도 라벨을 숨기고 시·군·구 라벨만 보여 준다.
+   (예: ‘울산’ 시·도 라벨이 ‘울주군’ 라벨 자리를 가리던 문제 해결 — 시·도는 저배율 대표 라벨만) */
+var PROV_LABEL_MAX_ZOOM = 1.8;
+var LABEL_SWITCH_ZOOM = 1.8;
+function countyLabelMinz() { return LABEL_SWITCH_ZOOM; }
 
 function mapSvgInner(scope, prefix, opts) {
   opts = opts || {};
@@ -4607,7 +4612,7 @@ function mapSvgInner(scope, prefix, opts) {
       if (src) { defs += patternDef(prefix, scope, r.c, rec, src); fill = ' style="fill:url(#' + Core.patternId(prefix, scope, r.c) + ')"'; }
       shapes += '<path class="' + cls + '" d="' + r.d + '" data-key="' + r.c + '"' + fill + '/>';
       if (!opts.mini && S.mapSel === r.c) selD = r.d;
-      if (!opts.mini && opts.labels) labels += '<text class="map-label' + (S.mapSel === r.c ? ' sel' : '') + '" data-key="' + r.c + '" data-a="' + r.a + '" data-minz="1.9" x="' + r.cx + '" y="' + r.cy + '">' + Core.esc(r.n) + '</text>';
+      if (!opts.mini && opts.labels) labels += '<text class="map-label' + (S.mapSel === r.c ? ' sel' : '') + '" data-key="' + r.c + '" data-a="' + r.a + '" data-minz="' + countyLabelMinz() + '" x="' + r.cx + '" y="' + r.cy + '">' + Core.esc(r.n) + '</text>';
     });
     if (!opts.mini && opts.labels) {
       var provList = window.KR_SIGUNGU ? (window.KR_SIGUNGU.provinces || []) : [];
@@ -4615,7 +4620,7 @@ function mapSvgInner(scope, prefix, opts) {
         provs += '<path class="map-prov" data-pv="' + p.c + '" d="' + p.d + '"/>';
       });
       provList.forEach(function (p) {
-        labels += '<text class="map-prov-label" data-pv="' + p.c + '" data-a="' + p.a + '" data-minz="' + krProvMinz(p) + '" x="' + p.cx + '" y="' + p.cy + '">' + Core.esc(p.n) + '</text>';
+        labels += '<text class="map-prov-label" data-pv="' + p.c + '" data-a="' + p.a + '" data-minz="' + krProvMinz(p) + '" data-maxz="' + PROV_LABEL_MAX_ZOOM + '" x="' + p.cx + '" y="' + p.cy + '">' + Core.esc(p.n) + '</text>';
       });
     }
   } else {
@@ -4666,10 +4671,12 @@ function applyMapTransform() {
   var cands = [];
   for (var i = 0; i < labels.length; i++) {
     var t = labels[i], key = t.getAttribute('data-key');
-    var minz = Number(t.getAttribute('data-minz') || 1.9);
+    var minz = Number(t.getAttribute('data-minz') || countyLabelMinz());
+    var maxz = Number(t.getAttribute('data-maxz') || 999);
     var isCont = t.classList.contains('map-cont-label');
     var isProv = t.classList.contains('map-prov-label');
-    var show = isCont ? (S.mapZoom < 2.6) : (S.mapZoom >= minz || (!!key && key === S.mapSel));
+    /* v1.1.0: 시·도 라벨은 저배율(<1.8)에서만 — 확대하면 시·군·구 라벨이 우선(겹침으로 가려지지 않음) */
+    var show = isCont ? (S.mapZoom < 2.6) : (isProv ? (S.mapZoom >= minz && S.mapZoom < maxz) : (S.mapZoom >= minz || (!!key && key === S.mapSel)));
     if (!show) { t.style.display = 'none'; continue; }
     var txt = t.textContent || '';
     var mul = isCont ? 1.5 : (isProv ? 1.12 : 1);
@@ -6032,7 +6039,21 @@ function boot() {
     if (cloudReady()) pushNow();
   });
   if ('serviceWorker' in navigator) {
-    try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
+    try {
+      /* v1.1.0: 새 버전 SW 가 제어를 넘겨받으면(controllerchange) 한 번만 자동 새로고침 */
+      var hadSW = !!navigator.serviceWorker.controller;
+      var swReloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!hadSW) { hadSW = true; return; } /* 첫 설치·claim 은 새로고침 없이 */
+        if (swReloaded) return;
+        swReloaded = true;
+        try { location.reload(); } catch (e) {}
+      });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+        try { reg.update(); } catch (e) {}
+        doc.addEventListener('visibilitychange', function () { if (!doc.hidden) { try { reg.update(); } catch (e) {} } });
+      }).catch(function () {});
+    } catch (e) {}
   }
   window.addEventListener('beforeinstallprompt', function (ev) { ev.preventDefault(); S.installPrompt = ev; if (S.tab === 'settings' && !S.detail) render(); });
   window.addEventListener('appinstalled', function () { S.installPrompt = null; toast('홈 화면에 추가했어요'); });

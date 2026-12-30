@@ -1,5 +1,7 @@
-/* 가냥이 키우기 · Service Worker
- * 캐시 우선 + 백그라운드 갱신(stale-while-revalidate) · 오프라인에서도 지도·앱이 그대로 열려요.
+/* 가냥이 키우기 · Service Worker (v1.1.0)
+ * 화면(HTML)은 네트워크 우선(network-first) — 새 버전이 올라오면 한 번만 열어도 최신 HTML 을 받는다.
+ * 지도·아이콘 등 정적 자산은 캐시 우선 + 백그라운드 갱신(stale-while-revalidate) · 오프라인에서도 그대로 열림.
+ * 새 SW 는 skipWaiting() + clients.claim() 으로 바로 제어를 넘겨받고, 앱의 controllerchange 리스너가 한 번만 자동 새로고침한다.
  * 캐시 이름: unifl-v1.1.0  (배포 때 VERSION 과 함께 올려 주세요)
  */
 var CACHE = 'unifl-v1.1.0';
@@ -41,6 +43,24 @@ self.addEventListener('fetch', function (event) {
   try { url = new URL(req.url); } catch (e) { return; }
   if (url.origin !== self.location.origin) return; /* Apps Script·Drive 등 외부 요청은 건드리지 않는다 */
 
+  /* v1.1.0: 화면(HTML) 열기는 네트워크 우선 — 온라인이면 항상 최신 index.html 을 받아 캐시에 넣고,
+     오프라인이면 캐시로 연다. (예전의 캐시 우선은 새 배포 후에도 옛 화면이 먼저 보였다) */
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      caches.open(CACHE).then(function (cache) {
+        return fetch(req).then(function (res) {
+          if (res && res.ok) cache.put('index.html', res.clone());
+          return res;
+        }).catch(function () {
+          return cache.match('index.html').then(function (cached) {
+            return cached || new Response('', { status: 504, statusText: 'offline' });
+          });
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.open(CACHE).then(function (cache) {
       return cache.match(req, { ignoreSearch: true }).then(function (cached) {
@@ -52,7 +72,6 @@ self.addEventListener('fetch', function (event) {
         if (cached) { event.waitUntil(network); return cached; }
         return network.then(function (res) {
           if (res) return res;
-          if (req.mode === 'navigate') return cache.match('index.html');
           return new Response('', { status: 504, statusText: 'offline' });
         });
       });

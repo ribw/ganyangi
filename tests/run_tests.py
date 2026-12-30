@@ -398,6 +398,21 @@ def main():
           "out.anniv = {" in gs,
           "apps_script.gs: features·pet·questions·mood·anniv 정규화·보존")
     check("'pet', 'question', 'anniv', 'mood', 'search', 'report'];" in gs, "apps_script.gs: BLOCK_IDS_ 18개 (새 6종 포함)")
+    # 4-10. v1.1.0 지도 시·도/시·군·구 라벨 우선순위 + SW 자동 갱신
+    check("var PROV_LABEL_MAX_ZOOM = 1.8;" in html and "var LABEL_SWITCH_ZOOM = 1.8;" in html and "function countyLabelMinz()" in html,
+          "지도 라벨 전환 기준 zoom 1.8 (시·도 → 시·군·구)")
+    check("data-maxz=\"' + PROV_LABEL_MAX_ZOOM + '\"" in html and "isProv ? (S.mapZoom >= minz && S.mapZoom < maxz)" in html,
+          "시·도 라벨은 저배율(<1.8)에서만 표시 — 확대 시 숨김(시·군·구 우선)")
+    check("data-minz=\"' + countyLabelMinz() + '\"" in html, "시·군·구 라벨은 zoom >= 1.8 부터 표시")
+    check("function krProvMinz(p)" in html and "PROV_LABEL_MAX_ZOOM" in html, "krProvMinz 유지 + 시·도 상한 maxz")
+    check("skipWaiting" in sw and "clients.claim" in sw, "sw.js: skipWaiting + clients.claim (새 SW 즉시 제어)")
+    check("req.mode === 'navigate'" in sw and "cache.put('index.html', res.clone())" in sw and "fetch(req)" in sw,
+          "sw.js: 화면(HTML) 네트워크 우선(network-first) — 첫 열기부터 최신 HTML")
+    check("caches.open(CACHE).then(function (cache) {\n        return fetch(req).then" in sw.replace("  ", "") or "return fetch(req).then(function (res) {\n          if (res && res.ok) cache.put('index.html'" in sw,
+          "sw.js 네비게이션 네트워크 우선 구현")
+    check("controllerchange" in html and "location.reload()" in html and "updateViaCache: 'none'" in html and "reg.update()" in html,
+          "앱: controllerchange 1회 자동 새로고침 + updateViaCache none + reg.update()")
+    check("hadSW" in html and "swReloaded" in html, "controllerchange 새로고침 가드(첫 설치 claim·중복 새로고침 방지)")
 
     for cond, label in checks:
         print(("  ✓ " if cond else "  ✗ ") + label)

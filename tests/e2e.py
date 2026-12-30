@@ -770,9 +770,23 @@ def main():
         check(st(pg, "S.mapZoom") > 1.9, "＋ 확대 버튼 ×2")
         vis_labels2 = pg.evaluate("() => Array.from(document.querySelectorAll('#mapSvg .map-label')).filter(t => t.style.display !== 'none').length")
         check(vis_labels2 > 100, "확대하면 시·군·구 지역명 라벨 표시", vis_labels2)
+        prov_vis2 = pg.evaluate("() => Array.from(document.querySelectorAll('#mapSvg .map-prov-label')).filter(t => t.style.display !== 'none').map(t => t.textContent)")
+        check(len(prov_vis2) == 0, "v1.1.0 확대(z>1.8)에서는 시·도 라벨 숨김 — 시·군·구 라벨 우선", prov_vis2[:4])
         pg.click('[data-act="map-fit"]')
         pg.wait_for_timeout(200)
         check(st(pg, "S.mapZoom") == 1, "전체 보기 원복")
+        # v1.1.0: 울산 시·도 라벨이 울주군 이름을 가리지 않는다 (울산/울주군 확대)
+        pg.click('[data-act="map-search"]'); pg.wait_for_timeout(300)
+        pg.fill('#srchInput', "울주"); pg.wait_for_timeout(250)
+        uj = pg.locator('#srchList [data-act="ms-pick"]').first
+        check("울주군" in uj.inner_text(), "지역 검색 '울주' → 울주군")
+        uj.click(); pg.wait_for_timeout(500)
+        uz = pg.evaluate("""() => { const vis = Array.from(document.querySelectorAll('#mapSvg .map-label')).filter(t => t.style.display !== 'none').map(t => t.textContent); const pv = Array.from(document.querySelectorAll('#mapSvg .map-prov-label')).filter(t => t.style.display !== 'none').map(t => t.textContent); const wj = document.querySelector('#mapSvg .map-label[data-key="26310"]'); return { z: Unifl.S.mapZoom, vis, pv, wj: wj ? wj.style.display : 'missing' }; }""")
+        check(uz["z"] >= 1.8 and uz["wj"] != "none" and "울주군" in uz["vis"], "울주군 선택 확대 → 울주군 라벨 표시", uz)
+        check(len(uz["pv"]) == 0 and "울산" not in uz["vis"], "확대 상태에서 시·도 라벨('울산')이 울주군을 가리지 않음", uz["pv"])
+        check(st(pg, "S.mapSel") == "26310" and pg.locator(".region-card h3").inner_text() == "울주군", "울주군 선택 카드")
+        pg.click('[data-act="map-deselect"]'); pg.wait_for_timeout(200)
+        pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
         # 청송군 탭
         click_region(pg, "37330")
         lab_vis = pg.evaluate("() => { const t = document.querySelector('#mapSvg .map-label[data-key=\"37330\"]'); return t && t.style.display !== 'none'; }")
@@ -1945,6 +1959,29 @@ def main():
         check(pgV.evaluate("() => (window.__rej || []).length") == 0, "v1.1.0 모듈 흐름 unhandled rejection 0")
         ctxV.close()
 
+        # ================= W. v1.1.0 SW 자동 갱신 =================
+        print("\n[W] 서비스워커 자동 갱신 — skipWaiting/clients.claim · controllerchange 1회 새로고침")
+        ctxW, pgW = new_page(b, errors)
+        sw_ok = True
+        try:
+            pgW.wait_for_function("() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)", timeout=15000)
+        except Exception:
+            sw_ok = False
+        check(sw_ok, "SW 등록·활성화(skipWaiting)·clients.claim → 페이지 제어")
+        keysW = pgW.evaluate("async () => (await caches.keys())")
+        check("unifl-v1.1.0" in keysW, "새 캐시 unifl-v1.1.0 생성", keysW)
+        pgW.evaluate("() => { window.__swMark = 'before'; }")
+        pgW.evaluate("() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))")
+        reloadedW = True
+        try:
+            pgW.wait_for_function("() => window.__swMark === undefined", timeout=8000)
+        except Exception:
+            reloadedW = False
+        check(reloadedW, "controllerchange → 한 번 자동 새로고침 (최신 화면)")
+        check(pgW.evaluate("() => Unifl.Core.VERSION") == "1.1.0", "새로고침 후 최신 버전 1.1.0")
+        pgW.wait_for_timeout(800)
+        check(pgW.evaluate("() => !!navigator.serviceWorker.controller && window.__swMark === undefined"), "재로딩 루프 없음 (1회만 새로고침)")
+        ctxW.close()
 
         b.close()
 
