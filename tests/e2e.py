@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """가냥이 키우기 · Playwright E2E (390×844 모바일 뷰포트)
 
-실제 브라우저(Chromium)에서 12개 블록 · 지도 사진 채우기 · 앨범 · 가계부 · 일기 · 설정 ·
+실제 브라우저(Chromium)에서 18개 블록(모듈 6종 포함) · 지도 사진 채우기 · 앨범 · 가계부 · 일기 · 설정 ·
 JSON 백업 · 클라우드(모의 Apps Script) 흐름을 검증합니다.
 종료 코드 0 = 모두 통과
 """
@@ -81,7 +81,7 @@ IMG4 = make_image("bg.jpg", ((236, 228, 222), (176, 196, 222)))
 
 
 def new_page(browser, errors, init=None):
-    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR", accept_downloads=True)
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR", accept_downloads=True, reduced_motion="reduce")
     ctx.add_init_script("window.__rej = []; window.addEventListener('unhandledrejection', function (e) { window.__rej.push(String((e.reason && e.reason.stack) || e.reason)); });")
     if init:
         ctx.add_init_script(init)
@@ -95,8 +95,8 @@ def new_page(browser, errors, init=None):
 
 
 def overflow(pg, label):
-    r = pg.evaluate("() => ({sw: document.documentElement.scrollWidth, iw: window.innerWidth})")
-    return check(r["sw"] <= r["iw"], f"가로 넘침 없음 · {label} ({r['sw']}/{r['iw']})")
+    r = pg.evaluate("() => ({sw: document.documentElement.scrollWidth, iw: window.innerWidth, vw: 390})")
+    return check(r["sw"] <= r["iw"] and r["iw"] <= r["vw"] + 1, f"가로 넘침 없음 · {label} ({r['sw']}/{r['iw']} vw{r['vw']})")
 
 
 def st(pg, expr):
@@ -173,6 +173,107 @@ def choose_file(pg, selector, files, until=None):
         pg.wait_for_timeout(1200)
 
 
+SEED_V110_JS = r"""() => {
+  const { S, Core } = Unifl;
+  const t = Unifl.today();
+  const add = (n) => Core.addDays(t, n);
+  S.state.settings.names = { a: '하늘', b: '바다' };
+  S.state.settings.annivDate = add(-99); /* 1일 기준 오늘 = 100일째 */
+  for (let i = 0; i < 6; i++) Core.addDiary(S.state, { date: add(-i), author: i % 2 ? 'b' : 'a', title: '포항 바다 일기 ' + i, body: '바다 산책이 좋았다 ' + i, mood: '🥰' });
+  Core.addFood(S.state, { cat: 'cafe', name: '포항 카페', area: '포항', date: t, rating: 4, memo: '바다 뷰 라떼', tags: ['분위기'] });
+  Core.addFood(S.state, { cat: 'cafe', name: '영일대 카페', area: '포항', date: add(-1), rating: 5, memo: '바다가 보여요' });
+  Core.addFood(S.state, { cat: 'korean', name: '포항 국수집', area: '포항', date: add(-2), rating: 4, memo: '따뜻한 국물' });
+  Core.addCulture(S.state, { cat: 'movie', title: '바다 영화', date: add(-3), rating: 5, review: '여운이 길었다' });
+  Core.addEvent(S.state, { date: t, title: '영일대 데이트', who: 'both', memo: '바다 산책' });
+  Core.addEvent(S.state, { date: add(-5), title: '카페 데이트', who: 'both', memo: '라떼' });
+  Core.addEvent(S.state, { date: Core.addMonthsYmd(t, -1), title: '지난달 데이트', who: 'both' });
+  const g = Core.addLedgerGroup(S.state, { title: '영일대 데이트', date: t });
+  Core.addLedgerItem(S.state, g.id, { title: '저녁', amount: 30000, payer: 'a', cat: 'food', date: t });
+  Core.addLedgerItem(S.state, g.id, { title: '라떼', amount: 8000, payer: 'b', cat: 'cafe', date: t });
+  const g2 = Core.addLedgerGroup(S.state, { title: '지난달', date: Core.addMonthsYmd(t, -1) });
+  Core.addLedgerItem(S.state, g2.id, { title: '영화', amount: 12000, payer: 'a', cat: 'culture', date: Core.addMonthsYmd(t, -1) });
+  Core.toggleHabit(S.state, t, 'a'); Core.toggleHabit(S.state, t, 'b');
+  Core.toggleHabit(S.state, add(-1), 'a');
+  Core.addBucket(S.state, { text: '바다 여행 가기' }); Core.toggleBucket(S.state, S.state.bucket[0].id);
+  Core.addBucket(S.state, { text: '자전거 타기' });
+  Core.addRegionEntry(S.state, 'kr', '47110', { date: t, title: '포항 바다 데이트', memo: '영일대 해수욕장' });
+  Core.addRegionEntry(S.state, 'world', '392', { date: add(-4), title: '오사카 여행', memo: '바다 없음' });
+  Core.answerQuestion(S.state, 'q0', 'a', { text: '오늘 바다에서 고마웠어' });
+  Core.answerQuestion(S.state, 'q0', 'b', { text: '나도 고마워 바다!' });
+  Core.answerQuestion(S.state, 'q1', 'a', { text: '포항 죽도시장 데이트' });
+  S.state.anniv.bdayA = '2002-09-07'; S.state.anniv.bdayB = '2003-03-15';
+  Core.setMood(S.state, 'a', add(-1), { emoji: '😎', text: '산책 좋았다' });
+  Unifl.commit();
+}"""
+
+AUDIT_JS = r"""() => {
+  function parse(c){
+    if(!c) return null;
+    const m = c.match(/rgba?\(([^)]+)\)/); if(!m) return null;
+    const p = m[1].split(',').map(s=>parseFloat(s));
+    return {r:p[0], g:p[1], b:p[2], a: p.length>3 ? p[3] : 1};
+  }
+  function parseAll(str){ return (str.match(/rgba?\([^)]+\)/g)||[]).map(parse).filter(Boolean); }
+  function lum(c){ const f=v=>{v/=255; return v<=0.03928? v/12.92 : Math.pow((v+0.055)/1.055,2.4)}; return 0.2126*f(c.r)+0.7152*f(c.g)+0.0722*f(c.b); }
+  function blend(fg,bg){ const a=Math.max(0,Math.min(1,fg.a)); return {r:fg.r*a+bg.r*(1-a), g:fg.g*a+bg.g*(1-a), b:fg.b*a+bg.b*(1-a), a:1}; }
+  function ratio(a,b){ const l1=lum(a), l2=lum(b); return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05); }
+  const bodyC = parse(getComputedStyle(document.body).backgroundColor) || {r:255,g:255,b:255,a:1};
+  const base = {r:bodyC.r,g:bodyC.g,b:bodyC.b,a:1};
+  function visible(el){ const r=el.getBoundingClientRect(); if(r.width<1||r.height<1) return false; let n=el; while(n && n.nodeType===1){ const cs=getComputedStyle(n); if(cs.visibility==='hidden'||cs.display==='none') return false; if(parseFloat(cs.opacity)===0) return false; n=n.parentElement; } return true; }
+  const SKIP = '#toast, .lightbox, .lock, #bgLayer, [disabled], [aria-disabled="true"], .cal-photo.has, .rc-photo.has, .album-slot .lbl, .album-slot .feat, .pchip';
+  const out = [];
+  const seen = new Set();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node;
+  while((node = walker.nextNode())){
+    const txt = (node.nodeValue||'').replace(/\s+/g,' ').trim(); if(!txt) continue;
+    const el = node.parentElement; if(!el || seen.has(el)) continue; seen.add(el);
+    if(el.closest('svg')) continue;
+    if(el.closest(SKIP)) continue;
+    if(el.tagName==='OPTION'||el.tagName==='SCRIPT'||el.tagName==='STYLE') continue;
+    if(!visible(el)) continue;
+    const cs = getComputedStyle(el);
+    const fg = parse(cs.color); if(!fg) continue;
+    let op = 1, n = el;
+    while(n && n.nodeType===1){ const o = parseFloat(getComputedStyle(n).opacity); if(!isNaN(o)) op *= o; n = n.parentElement; }
+    const layers = [];
+    let imageBg = false;
+    n = el;
+    while(n && n.nodeType===1){
+      const s = getComputedStyle(n);
+      const bi = s.backgroundImage || '';
+      if(bi.indexOf('url(')>=0){ imageBg = true; break; }
+      if(bi.indexOf('gradient')>=0){
+        const cols = parseAll(bi).filter(c=>c.a>0);
+        if(cols.length) layers.push({stops: cols});
+      }
+      const bc = parse(s.backgroundColor);
+      if(bc && bc.a>0){ layers.push({stops:[bc]}); if(bc.a>=0.999) break; }
+      n = n.parentElement;
+    }
+    if(imageBg) continue;
+    let bgs = [base];
+    for(let i = layers.length-1; i>=0; i--){
+      const st = layers[i].stops; const next = [];
+      for(const bg of bgs) for(const c of st){
+        const b2 = blend(c, bg);
+        if(!next.some(x=>Math.abs(x.r-b2.r)<0.5 && Math.abs(x.g-b2.g)<0.5 && Math.abs(x.b-b2.b)<0.5)) next.push(b2);
+      }
+      bgs = next.slice(0, 8);
+    }
+    let worst = 99;
+    for(const bg of bgs){
+      const fgc = (fg.a*op) < 1 ? blend({r:fg.r,g:fg.g,b:fg.b,a:fg.a*op}, bg) : fg;
+      worst = Math.min(worst, ratio(fgc, bg));
+    }
+    if(worst < 4.5 - 1e-6){
+      out.push({txt: txt.slice(0,26), cls: String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : (el.className||'')).slice(0,34), tag: el.tagName, ratio: Math.round(worst*100)/100, color: cs.color});
+    }
+  }
+  return out;
+}"""
+
+
 def main():
     serve()
     errors = []
@@ -189,7 +290,7 @@ def main():
         print("\n[A] 홈 · 블록 추가/숨김/순서/이름")
         ctx, pg = new_page(b, errors)
         check(pg.title() == "가냥이 키우기", "title = 가냥이 키우기")
-        check(pg.locator("[data-blk]").count() == 12, "홈에 12개 블록 카드", pg.locator("[data-blk]").count())
+        check(pg.locator("[data-blk]").count() == 18, "홈에 18개 블록 카드 (기존 12 + v1.1.0 모듈 6)", pg.locator("[data-blk]").count())
         check("전국 0%" in pg.inner_text('[data-blk="krmap"]'), "데이트 지도 카드 전국 0%")
         check(pg.locator('[data-blk="krmap"] svg.mini-map .map-region').count() == 251, "홈 미니 지도 251개 시·군·구")
         check(pg.locator('[data-blk="worldmap"] svg.mini-map .map-region').count() >= 170, "홈 미니 세계 지도 170+ 국가")
@@ -197,7 +298,7 @@ def main():
 
         pg.click('[data-act="open-blocks"]')
         pg.wait_for_timeout(250)
-        check(pg.locator('.sheet [data-blk-row]').count() == 12, "＋ 블록 시트: 12개 블록 목록")
+        check(pg.locator('.sheet [data-blk-row]').count() == 18, "＋ 블록 시트: 18개 블록 목록")
         # 숨김
         pg.click('.sheet [data-blk-row="culture"] [data-act="blk-toggle"]')
         pg.wait_for_timeout(200)
@@ -214,8 +315,10 @@ def main():
         pg.click('form[data-form="prompt"] button[type="submit"]')
         pg.wait_for_timeout(250)
         check(st(pg, "Core.blockTitle(S.state, 'habit')") == "강화 일지", "블록 이름 변경 (습관 체크 → 강화 일지)")
-        # 순서 이동 (첫 블록을 아래로)
-        pg.click('.sheet [data-blk-row="krmap"] [data-act="blk-down"]')
+        # 순서 이동 (첫 블록을 아래로) — 시트가 길어져(scroll) 해당 버튼을 먼저 화면에 올린다
+        pg.locator('.sheet [data-blk-row="krmap"] [data-act="blk-down"]').scroll_into_view_if_needed()
+        pg.wait_for_timeout(200)
+        pg.locator('.sheet [data-blk-row="krmap"] [data-act="blk-down"]').click(force=True)
         pg.wait_for_timeout(150)
         order = st(pg, "S.state.blocks.map(b => b.id)")
         check(order[1] == "krmap", "블록 순서 아래로 이동", order[:3])
@@ -225,7 +328,7 @@ def main():
         # 편집 모드
         pg.click('[data-act="home-edit"]')
         pg.wait_for_timeout(200)
-        check(pg.locator(".edit-ctl").count() == 12, "편집 모드: 카드마다 ↑↓✎숨김")
+        check(pg.locator(".edit-ctl").count() == 18, "편집 모드: 카드마다 ↑↓✎숨김 (18개)")
         pg.click('[data-blk="custom"] [data-act="blk-hide"]')
         pg.wait_for_timeout(200)
         check(pg.locator('[data-blk="custom"]').count() == 0, "편집 모드 숨김")
@@ -1076,7 +1179,7 @@ def main():
         path = dl.value.path()
         raw = pathlib.Path(path).read_text(encoding="utf-8")
         backup = json.loads(raw)
-        check(backup.get("app") == "couple-unifl" and len(backup["state"]["blocks"]) == 12, "JSON 내보내기")
+        check(backup.get("app") == "couple-unifl" and backup.get("version") == "1.1.0" and len(backup["state"]["blocks"]) == 18, "JSON 내보내기 (v1.1.0 · 18블록)")
         check("data:image" not in raw and "base64" not in raw, "JSON 내보내기는 메타데이터만(사진 원본 base64 없음)")
         # 새로고침 후 배경 사진(IndexedDB) 유지 확인
         pg.reload()
@@ -1318,7 +1421,7 @@ def main():
         pgM.fill("#fPin", "1234")
         pgM.click('form[data-form="lock-pin"] button[type="submit"]')
         pgM.wait_for_timeout(900)
-        check(pgM.locator(".lock").count() == 0 and pgM.locator("[data-blk]").count() == 12, "PIN 입력 → 잠금 해제 · 홈 12블록", pgM.locator("[data-blk]").count())
+        check(pgM.locator(".lock").count() == 0 and pgM.locator("[data-blk]").count() == 18, "PIN 입력 → 잠금 해제 · 홈 18블록", pgM.locator("[data-blk]").count())
         check(st(pgM, "S.unlocked") is True and st(pgM, "S.cfg.token").startswith("tok_"), "잠금 해제 시 기기 토큰 저장 · unlocked=true")
         check("오프라인 잠금 테스트" in pgM.inner_text('[data-blk="bucket"]'), "서버 상태 수신 후 홈 카드 표시")
         pgM.evaluate("""() => {
@@ -1449,7 +1552,7 @@ def main():
         check(len(saves) >= 1 and saves[-1]["state"]["album"]["photos"][0]["photo"]["url"].startswith("https://drive.google.com/thumbnail?id=driveUP"), "백필 후 상태 push(save_state)에 Drive url 포함", len(saves))
         pgN2.click('#tabBar [data-act="go-tab"][data-v="home"]')
         pgN2.wait_for_timeout(250)
-        check(pgN2.locator("[data-blk]").count() == 12 and "체험 모드 버킷" in pgN2.inner_text('[data-blk="bucket"]'), "잠금 해제 후 홈 12블록 · 체험 모드 버킷 카드 표시")
+        check(pgN2.locator("[data-blk]").count() == 18 and "체험 모드 버킷" in pgN2.inner_text('[data-blk="bucket"]'), "잠금 해제 후 홈 18블록 · 체험 모드 버킷 카드 표시")
         choose_file(pgN2, '[data-blk="calendar"] [data-act="cal-photo-add"]', [IMG2], until="() => Unifl.S.state.events.length >= 1 && !!Unifl.S.state.events[0].photo && !!Unifl.S.state.events[0].photo.url")
         ev_ph2 = st(pgN2, "S.state.events[0].photo.id")
         ev_drive = st(pgN2, "S.state.events[0].photo.url")
@@ -1597,6 +1700,251 @@ def main():
         pgO.click('.sheet [data-act="sheet-close"]')
         pgO.wait_for_timeout(200)
         ctxO.close()
+
+        # ================= V. v1.1.0 모듈형 6종 =================
+        print("\n[V] v1.1.0 모듈형 6종 — ON/OFF · 실제 동작 · 대비 감사(6테마) · 터치 44px")
+        ctxV, pgV = new_page(b, errors)
+        pgV.evaluate(SEED_V110_JS)
+        pgV.wait_for_timeout(400)
+
+        def cur_qid():
+            return st(pgV, "(S.qIdx === null ? Core.questionOfDay(S.state, Unifl.today()).id : Core.questionAt(S.qIdx).id)")
+
+        def audit(pgx, label):
+            fails = pgx.evaluate(AUDIT_JS)
+            return check(len(fails) == 0, f"대비 ≥4.5:1 · {label}", fails[:4])
+
+        def touch_audit(pgx, scope, label):
+            small = pgx.evaluate("""(sel) => {
+              const out = [];
+              document.querySelectorAll(sel).forEach(e => {
+                const r = e.getBoundingClientRect();
+                if (r.width < 1 || r.height < 1) return;
+                if (e.disabled || e.getAttribute('aria-disabled') === 'true') return;
+                if (r.height < 43.5 || r.width < 43.5) out.push([e.tagName, String(e.className).slice(0, 24), e.getAttribute('data-act') || '', Math.round(r.width), Math.round(r.height)]);
+              });
+              return out;
+            }""", scope)
+            return check(len(small) == 0, f"터치 영역 ≥44px · {label}", small[:4])
+
+        # V1. 홈
+        check(pgV.locator("[data-blk]").count() == 18, "v1.1.0 홈: 18개 블록 카드(기분 스트립 포함)", pgV.locator("[data-blk]").count())
+        first_blk = pgV.evaluate("() => { const el = document.querySelector('#view .stack > section[data-blk]'); return el ? el.getAttribute('data-blk') : ''; }")
+        check(first_blk == "mood", "기분 스트립이 홈 맨 위 (data-blk=mood)", first_blk)
+        check("오늘의 기분" in pgV.inner_text('[data-blk="mood"]') and pgV.locator('[data-blk="mood"] .mood-half').count() == 2, "기분 스트립: A/B 두 사람 반반 (탭 대상 2개)")
+        check("Lv.3 집냥" in pgV.inner_text('[data-blk="pet"]') and pgV.locator('[data-blk="pet"] svg.pet-svg').count() == 1, "미니 펫 카드: 기록 XP → Lv.3 집냥 · 벡터 SVG")
+        check(pgV.get_attribute('[data-blk="pet"] svg.pet-svg', "aria-label") == "Lv.3 집냥", "펫 SVG aria-label Lv.3 집냥")
+        check("오늘의 질문" in pgV.inner_text('[data-blk="question"]'), "오늘의 질문 카드")
+        ann_txt = pgV.inner_text('[data-blk="anniv"]')
+        check("100일" in ann_txt and "D-DAY" in ann_txt, "기념일 카드: 만난 날 +99일 → 100일 D-DAY", ann_txt[:60])
+        check("다른 추억 보기" in pgV.inner_text('[data-blk="search"]') and pgV.locator('[data-blk="search"] .mem-card').count() == 1, "통합 검색 카드: 추억 다시 보기 미니 카드 + 다른 추억 보기")
+        exp_home = pgV.evaluate("() => { const {S,Core}=Unifl; const r=Core.reportData(S.state,'month',Unifl.today(),{a:'하늘',b:'바다'}); return {n:r.events+r.mapEntries, ls:r.ledgerTotal.toLocaleString('ko-KR'), q:r.questionAnswers}; }")
+        rep_txt = pgV.inner_text('[data-blk="report"]')
+        check(("₩" + exp_home["ls"]) in rep_txt and (str(exp_home["n"]) + "회") in rep_txt and (str(exp_home["q"]) + "개") in rep_txt, "리포트 카드: 이번 달 데이트·가계부·질문 답변 수치", rep_txt[:80])
+        overflow(pgV, "v1.1.0 홈")
+        touch_audit(pgV, '#view [data-blk="mood"] button, #view [data-blk="pet"] button, #view [data-blk="search"] button', "홈(모듈 카드 버튼)")
+
+        # V2. ＋ 블록 시트에서 기능 ON/OFF
+        pgV.click('[data-act="open-blocks"]'); pgV.wait_for_timeout(250)
+        check(pgV.locator('.sheet [data-blk-row]').count() == 18 and all(pgV.locator(f'.sheet [data-blk-row="{m}"]').count() == 1 for m in ["pet", "question", "anniv", "mood", "search", "report"]), "＋ 블록 시트에 모듈 6종(pet~report) 포함 18개")
+        pgV.click('.sheet [data-blk-row="mood"] [data-act="blk-toggle"]'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.features.mood") is False and st(pgV, "Core.blockOf(S.state,'mood').on") is False, "블록 시트에서 기분 끄기 → features.mood=false · block.on=false")
+        pgV.click('.sheet [data-act="sheet-close"]'); pgV.wait_for_timeout(200)
+        check(pgV.locator('[data-blk="mood"]').count() == 0, "기분 OFF → 홈 상단 스트립 사라짐")
+        pgV.click('[data-act="open-blocks"]'); pgV.wait_for_timeout(200)
+        pgV.click('.sheet [data-blk-row="mood"] [data-act="blk-toggle"]'); pgV.wait_for_timeout(250)
+        pgV.click('.sheet [data-act="sheet-close"]'); pgV.wait_for_timeout(200)
+        check(pgV.locator('[data-blk="mood"]').count() == 1 and st(pgV, "S.state.features.mood") is True, "기분 다시 ON → 홈 스트립 복귀")
+        check(pgV.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth && window.innerWidth <= 391"), "블록 시트 18개 열어도 가로 넘침·모바일 뷰포트 확장 0")
+
+        # V3. 설정 → 기능 ON/OFF
+        pgV.click('#topBar [data-act="go-tab"][data-v="settings"]'); pgV.wait_for_timeout(250)
+        check(pgV.locator('.feat-row').count() == 6 and "기능 ON/OFF" in pgV.inner_text("#view"), "설정 → 기능 ON/OFF 6개 모듈 스위치")
+        check(pgV.get_attribute('[data-feat="pet"] .switch', "aria-checked") == "true" and pgV.get_attribute('[data-feat="pet"] .switch', "role") == "switch", "기능 스위치 role=switch · aria-checked=true")
+        touch_audit(pgV, '.feat-row .switch', "설정 기능 스위치")
+        pgV.click('[data-feat="pet"] .switch'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.features.pet") is False and pgV.get_attribute('[data-feat="pet"] .switch', "aria-checked") == "false", "설정에서 미니 펫 OFF → features.pet=false · aria-checked=false")
+        pgV.click('#tabBar [data-act="go-tab"][data-v="home"]'); pgV.wait_for_timeout(250)
+        check(pgV.locator('[data-blk="pet"]').count() == 0, "미니 펫 OFF → 홈에서 숨김")
+        pgV.click('#topBar [data-act="go-tab"][data-v="settings"]'); pgV.wait_for_timeout(200)
+        pgV.click('[data-feat="pet"] .switch'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.blocks[S.state.blocks.length-1].id") == "pet" and st(pgV, "S.state.features.pet") is True, "다시 ON → 홈 맨 아래로 추가 · features.pet=true")
+        pgV.click('#tabBar [data-act="go-tab"][data-v="home"]'); pgV.wait_for_timeout(250)
+        check(pgV.locator('[data-blk="pet"]').count() == 1, "미니 펫 카드 홈 복귀")
+
+        # V4. 미니 펫
+        pgV.click('[data-blk="pet"] .chead'); pgV.wait_for_timeout(300)
+        check("경험치 내역" in pgV.inner_text("#view") and "최근 성장 로그" in pgV.inner_text("#view") and pgV.locator("#view .pet-svg").count() == 1, "미니 펫 상세: 벡터 펫 · 경험치 내역 · 최근 성장 로그")
+        xp0 = st(pgV, "Core.petStatus(S.state, Unifl.today()).xp")
+        pgV.click('[data-act="pet-do"][data-kind="pet"]'); pgV.wait_for_timeout(250)
+        xp1 = st(pgV, "Core.petStatus(S.state, Unifl.today()).xp")
+        check(xp1 == xp0 + 3, "쓰다듬기 → XP +3", f"{xp0}->{xp1}")
+        check(st(pgV, "S.state.pet.log.length") == 1 and "쓰다듬기" in pgV.inner_text(".pet-log"), "성장 로그에 쓰다듬기 기록")
+        check(pgV.locator('[data-act="pet-do"][data-kind="pet"]').is_disabled(), "쓰다듬기 1일 1회 → 버튼 비활성")
+        pgV.click('[data-act="pet-do"][data-kind="snack"]'); pgV.wait_for_timeout(250)
+        xp2 = st(pgV, "Core.petStatus(S.state, Unifl.today()).xp")
+        check(xp2 == xp1 + 5 and pgV.locator('[data-act="pet-do"][data-kind="snack"]').is_disabled(), "간식 주기 → XP +5 · 1일 1회 비활성")
+        touch_audit(pgV, '#view button, #view [role="button"]', "미니 펫 상세")
+        overflow(pgV, "미니 펫 상세")
+        pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(250)
+
+        # V5. 오늘의 커플 질문
+        pgV.click('[data-blk="question"] .chead'); pgV.wait_for_timeout(300)
+        qid = cur_qid()
+        check(pgV.locator("#qText").count() == 1 and "오늘의 질문" in pgV.inner_text("#view"), "질문 상세: 오늘의 질문 + 답변 입력창")
+        pgV.fill("#qText", "첫 번째 답이야")
+        pgV.click('form[data-form="q-answer"] button[type="submit"]'); pgV.wait_for_timeout(300)
+        check(st(pgV, "S.state.questions.answers['%s'].a.text" % qid) == "첫 번째 답이야" and "첫 번째 답이야" in pgV.inner_text("#view"), "A 답변 저장 → 내 답변 카드 표시")
+        check("아직 상대의 답은 비밀" in pgV.inner_text("#view") and "먼저 보여주기" in pgV.inner_text("#view"), "상대 답변은 비밀 표시 · ‘먼저 보여주기’ 옵션 버튼")
+        pgV.click('[data-act="q-open"]'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.questions.answers['%s'].a.open" % qid) == 1, "먼저 보여주기 → open=1")
+        pgV.click('[data-act="q-open"]'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.questions.answers['%s'].a.open" % qid) == 0, "다시 비공개 → open=0")
+        pgV.evaluate("() => { Unifl.S.me = 'b'; Unifl.render(); }"); pgV.wait_for_timeout(250)
+        check("첫 번째 답이야" not in pgV.inner_text("#view"), "B 화면: A가 아직 비공개면 상대 답 안 보임")
+        pgV.fill("#qText", "두 번째 답이야")
+        pgV.click('form[data-form="q-answer"] button[type="submit"]'); pgV.wait_for_timeout(300)
+        check("첫 번째 답이야" in pgV.inner_text("#view") and "두 번째 답이야" in pgV.inner_text("#view"), "둘 다 답함 → 서로 공개 (B 화면에 A·B 답 모두)")
+        pgV.click('[data-act="q-heart"]'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.questions.answers['%s'].hearts.b" % qid) == 1 and pgV.get_attribute('[data-act="q-heart"]', "aria-pressed") == "true", "상대 답변에 하트 → hearts.b=1 · aria-pressed")
+        pgV.fill("#qComment", "고마워 한마디")
+        pgV.click('[data-act="q-comment-add"]'); pgV.wait_for_timeout(250)
+        check("고마워 한마디" in pgV.inner_text("#view") and pgV.locator(".q-comment").count() == 1, "질문 답변에 한마디(댓글) 추가")
+        pgV.evaluate("() => { Unifl.S.me = 'a'; Unifl.render(); }"); pgV.wait_for_timeout(250)
+        pgV.fill("#qSearch", "바다"); pgV.wait_for_timeout(300)
+        cnt_q = pgV.locator("#qHistList .q-result").count()
+        check(cnt_q >= 1, f"질문 답변 키워드 검색('바다') → {cnt_q}개 과거 답변 카드")
+        pgV.locator("#qHistList .q-result").first.click(); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.qIdx !== null"), "과거 답변 카드 탭 → 그 질문으로 이동")
+        qb = cur_qid()
+        pgV.click('[data-act="q-next"]'); pgV.wait_for_timeout(250)
+        qn = cur_qid()
+        check(qn != qb, "다른 질문 보기 → 질문 변경")
+        pgV.click('[data-act="q-skip"]'); pgV.wait_for_timeout(300)
+        qs = cur_qid()
+        today_skips = st(pgV, "(S.state.questions.skips[Unifl.today()] || [])")
+        check(qn in today_skips and qs != qn, "오늘은 건너뛰기 → skips 기록 · 다음 질문으로")
+        touch_audit(pgV, '#view button, #view [role="button"]', "질문 상세")
+        overflow(pgV, "질문 상세")
+        pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(250)
+
+        # V6. 기념일 타임라인
+        pgV.click('[data-blk="anniv"] .chead'); pgV.wait_for_timeout(300)
+        av_txt = pgV.inner_text("#view")
+        check("100일" in av_txt and "D-DAY" in av_txt and "1주년" in av_txt and "생일" in av_txt and "개월" in av_txt, "기념일 타임라인: 100일 D-DAY · 1주년 · 생일 · 월기념일")
+        check(pgV.locator(".tl-item").count() >= 8 and "100일" in pgV.locator(".tl-item").first.inner_text(), "다가오는 순 정렬 타임라인 (첫 항목 100일)", pgV.locator(".tl-item").first.inner_text()[:40])
+        pgV.click('[data-act="anniv-base"][data-v="zero"]'); pgV.wait_for_timeout(250)
+        d100_zero = pgV.evaluate("() => { const l = Unifl.Core.annivTimeline(Unifl.S.state, Unifl.today()); const x = l.filter(i => i.label === '100일')[0]; return x ? x.days : null; }")
+        check(st(pgV, "S.state.anniv.base") == "zero" and d100_zero == 1, "0일 기준 전환 → 100일째 D-1 (하루 뒤)", d100_zero)
+        check(pgV.get_attribute('[data-act="anniv-base"][data-v="zero"]', "aria-pressed") == "true", "0일 기준 토글 aria-pressed=true")
+        pgV.click('[data-act="anniv-base"][data-v="one"]'); pgV.wait_for_timeout(250)
+        d100_one = pgV.evaluate("() => { const l = Unifl.Core.annivTimeline(Unifl.S.state, Unifl.today()); const x = l.filter(i => i.label === '100일')[0]; return x ? x.days : null; }")
+        check(d100_one == 0 and "1일 기준" in pgV.inner_text("#view"), "1일 기준 복귀 → 100일째 D-DAY (당일=1일)")
+        pgV.fill("#anBdayB", "2003-04-02")
+        pgV.click('[data-act="anniv-save"]'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.anniv.bdayB") == "2003-04-02" and st(pgV, "S.state.settings.annivDate") != "", "생일 저장 → 기념일 다시 계산")
+        check(pgV.evaluate("() => Unifl.Core.annivTimeline(Unifl.S.state, Unifl.today()).some(i => i.label === '파트너 B 생일' && i.date.endsWith('-04-02'))"), "다음 생일 자동 계산 (파트너 B 04-02)")
+        touch_audit(pgV, '#view button, #view [role="button"]', "기념일 상세")
+        overflow(pgV, "기념일 상세")
+        pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(250)
+
+        # V7. 기분 이모지 + 오늘의 한마디
+        pgV.evaluate("() => { Unifl.S.me = 'a'; Unifl.render(); }"); pgV.wait_for_timeout(200)
+        pgV.click('[data-blk="mood"] .mood-half[data-act="mood-edit"]'); pgV.wait_for_timeout(250)
+        check(pgV.locator(".sheet #moodEmojiPick button").count() == 16, "기분 편집 시트: 이모지 16개 + 한마디")
+        pgV.click('.sheet [data-act="mood-emoji"][data-v="🥰"]'); pgV.wait_for_timeout(120)
+        pgV.fill("#moodText", "오늘 화이팅!")
+        pgV.click('.sheet form[data-form="mood"] button[type="submit"]'); pgV.wait_for_timeout(300)
+        check(st(pgV, "S.state.mood.days[Unifl.today()].a.e") == "🥰" and st(pgV, "S.state.mood.days[Unifl.today()].a.t") == "오늘 화이팅!", "기분 이모지+한마디 저장")
+        mood_txt = pgV.inner_text('[data-blk="mood"]')
+        check("🥰" in mood_txt and "오늘 화이팅!" in mood_txt and pgV.locator(".sheet").count() == 0, "홈 상단 스트립에 오늘 기분 표시 · 시트 닫힘")
+        pgV.click('[data-blk="mood"] .mood-half[data-act="mood-heart"]'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.mood.days[Unifl.today()].h.a") == 1 and pgV.get_attribute('[data-blk="mood"] .mood-half[data-act="mood-heart"]', "aria-pressed") == "true", "상대 기분에 하트 보내기 → h.a=1")
+        pgV.click('[data-blk="mood"] .mood-half[data-act="mood-heart"]'); pgV.wait_for_timeout(250)
+        check(st(pgV, "S.state.mood.days[Unifl.today()].h.a") == 0, "하트 다시 누르면 취소")
+        pgV.click('[data-blk="mood"] .mood-link'); pgV.wait_for_timeout(250)
+        check("최근 기분 기록" in pgV.inner_text("#view") and "산책 좋았다" in pgV.inner_text("#view"), "기분 상세: 최근 기록(어제 😎 산책 좋았다)")
+        touch_audit(pgV, '#view button, #view [role="button"]', "기분 상세")
+        overflow(pgV, "기분 상세")
+        pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(250)
+
+        # V8. 통합 검색 + 추억 다시 보기
+        pgV.click('[data-blk="search"] .chead'); pgV.wait_for_timeout(300)
+        check(pgV.locator(".mem-list .mem-card").count() >= 1 and "다른 추억 보기" in pgV.inner_text("#view"), "검색 상세: 추억 다시 보기 카드 목록")
+        pgV.fill("#gsInput", "바다"); pgV.wait_for_timeout(300)
+        n_all = pgV.locator("#gsResults .gs-item").count()
+        check(n_all >= 4 and "건" in pgV.inner_text("#gsCount"), f"통합 검색 '바다' → {n_all}건")
+        subs = pgV.locator("#gsResults .gs-item .gsub").all_inner_texts()
+        check(any("일기" in x for x in subs) and any("맛집" in x for x in subs) and any("문화" in x for x in subs) and any("지도" in x for x in subs) and any("질문" in x for x in subs), "검색 결과에 일기·맛집·문화·지도·질문 모두 포함", subs[:3])
+        pgV.click('[data-act="gs-filter"][data-v="food"]'); pgV.wait_for_timeout(250)
+        subs2 = pgV.locator("#gsResults .gs-item .gsub").all_inner_texts()
+        check(len(subs2) >= 1 and all(x.startswith("맛집") for x in subs2), f"카테고리 필터 '맛집' → 맛집 결과만 ({len(subs2)}건)", subs2[:2])
+        pgV.locator("#gsResults .gs-item").first.click(); pgV.wait_for_timeout(350)
+        check(st(pgV, "S.detail && S.detail.block") == "food" and pgV.locator(".rec.focus").count() == 1, "검색 결과 탭 → 해당 기록으로 이동 + 강조(.focus)")
+        overflow(pgV, "검색→맛집 이동")
+        pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(250)
+        pgV.click('[data-blk="search"] .chead'); pgV.wait_for_timeout(300)
+        pgV.fill("#gsInput", "죽도시장"); pgV.wait_for_timeout(300)
+        check(pgV.locator("#gsResults .gs-item").count() >= 1, "질문 답변 키워드 검색('죽도시장') 결과")
+        pgV.locator("#gsResults .gs-item").first.click(); pgV.wait_for_timeout(350)
+        check(st(pgV, "S.detail && S.detail.block") == "question" and "죽도시장 데이트" in pgV.inner_text("#view"), "질문 검색 결과 탭 → 질문 블록 · 해당 과거 답변 표시")
+        touch_audit(pgV, '#view button, #view [role="button"]', "질문 상세(검색 이동 후)")
+        pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(250)
+        m0 = pgV.inner_text('[data-blk="search"] .mem-card')
+        pgV.click('[data-blk="search"] [data-act="mem-next"]'); pgV.wait_for_timeout(250)
+        m1 = pgV.inner_text('[data-blk="search"] .mem-card')
+        check(st(pgV, "S.memSeed") == 1 and m0 != m1, "'다른 추억 보기' → 다음 추억 카드", f"{m0[:20]} -> {m1[:20]}")
+
+        # V9. 월간 리포트
+        pgV.click('[data-blk="report"] .chead'); pgV.wait_for_timeout(300)
+        rd = pgV.evaluate("() => { const {S,Core}=Unifl; const t=Unifl.today(); const r=Core.reportData(S.state,'month',t,{a:'하늘',b:'바다'}); return {ev:r.events,me:r.mapEntries,kr:r.krVisited,wo:r.worldVisited,ls:r.ledgerTotal.toLocaleString('ko-KR'),q:r.questionAnswers,hb:r.habitDays,bd:r.bucket.done,bt:r.bucket.total,tf:r.topFood?r.topFood.name:'',tc:r.topCulture?r.topCulture.name:''}; }")
+        rt = pgV.inner_text("#view")
+        check("이번 달" in rt and (str(rd["ev"] + rd["me"]) + "회") in rt and ("₩" + rd["ls"]) in rt and (str(rd["q"]) + "개") in rt, "월간 리포트: 데이트 기록·가계부 합계·질문 답변 수치 일치", rd)
+        check(f"{rd['kr']} · {rd['wo']}" in rt and rd["kr"] >= 1 and rd["wo"] >= 1, "다녀온 대한민국 구역 / 세계 나라 수")
+        check(rd["tf"] != "" and rd["tf"] in rt and rd["tc"] in rt, f"가장 많이 간 맛집/문화 카테고리 ({rd['tf']} · {rd['tc']})")
+        check(f"{rd['hb']}일" in rt and f"{rd['bd']} / {rd['bt']}" in rt, "습관 체크 일수 · 버킷리스트 달성 수")
+        check(pgV.locator(".rp-chart rect").count() == 6 and pgV.locator(".rp-chart text").count() >= 6, "SVG 막대그래프 6개월 (rect 6개 + 라벨)")
+        check(pgV.locator(".rp-bar i").count() >= 1, "진행률 바(.rp-bar)")
+        pgV.click('[data-act="report-period"][data-v="all"]'); pgV.wait_for_timeout(250)
+        ra = pgV.evaluate("() => { const {S,Core}=Unifl; const r=Core.reportData(S.state,'all',Unifl.today(),{a:'하늘',b:'바다'}); return {ev:r.events,me:r.mapEntries,ls:r.ledgerTotal.toLocaleString('ko-KR')}; }")
+        rt2 = pgV.inner_text("#view")
+        check("전체 커플 리포트" in rt2 and (str(ra["ev"] + ra["me"]) + "회") in rt2 and ("₩" + ra["ls"]) in rt2 and ra["ev"] > rd["ev"], "'전체' 탭: 누적 수치(지난달 일정 포함)")
+        touch_audit(pgV, '#view button, #view [role="button"]', "리포트 상세")
+        overflow(pgV, "리포트 상세")
+        pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(250)
+
+        # V10. 라이트/다크 6개 테마 전 화면 대비 감사 (4.5:1 미만 0건)
+        print("\n[V-대비] 6개 테마 × 전 화면 대비 감사")
+        pgV.evaluate("""() => { const {S, Core} = Unifl; const t = Unifl.today(); const q = Core.questionOfDay(S.state, t);
+          Core.answerQuestion(S.state, q.id, 'a', { text: '오늘도 고마워' }); Core.answerQuestion(S.state, q.id, 'b', { text: '나도 고마워' });
+          Core.addQuestionComment(S.state, q.id, 'a', '내일도 함께하자'); Unifl.commit(); }""")
+        pgV.wait_for_timeout(200)
+        for th in ["glass", "minimal", "rose", "butter", "mono", "navy"]:
+            pgV.evaluate("(th) => { const S = Unifl.S; S.detail = null; S.tab = 'home'; S.form = null; S.sheet = null; S.edit = false; S.qIdx = null; S.gsQuery = ''; S.gsFilter = 'all'; S.state.settings.theme = th; Unifl.render(); }", th)
+            pgV.wait_for_timeout(250)
+            audit(pgV, f"{th} · 홈")
+            overflow(pgV, f"{th} · 홈")
+            pgV.click('[data-blk="pet"] .chead'); pgV.wait_for_timeout(200); audit(pgV, f"{th} · 미니 펫"); pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(150)
+            pgV.click('[data-blk="question"] .chead'); pgV.wait_for_timeout(200); audit(pgV, f"{th} · 오늘의 질문"); pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(150)
+            pgV.click('[data-blk="anniv"] .chead'); pgV.wait_for_timeout(200); audit(pgV, f"{th} · 기념일"); overflow(pgV, f"{th} · 기념일"); pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(150)
+            pgV.click('[data-blk="mood"] .mood-link'); pgV.wait_for_timeout(200); audit(pgV, f"{th} · 기분"); pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(150)
+            pgV.click('[data-blk="search"] .chead'); pgV.wait_for_timeout(200)
+            pgV.fill("#gsInput", "바다"); pgV.wait_for_timeout(250); audit(pgV, f"{th} · 통합 검색·추억"); overflow(pgV, f"{th} · 검색")
+            pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(150)
+            pgV.click('[data-blk="report"] .chead'); pgV.wait_for_timeout(200); audit(pgV, f"{th} · 월간 리포트"); overflow(pgV, f"{th} · 리포트"); pgV.click('[data-act="detail-back"]'); pgV.wait_for_timeout(150)
+            pgV.click('#topBar [data-act="go-tab"][data-v="settings"]'); pgV.wait_for_timeout(200); audit(pgV, f"{th} · 설정(기능 ON/OFF)")
+            pgV.click('[data-act="open-blocks"]'); pgV.wait_for_timeout(200); audit(pgV, f"{th} · 블록 시트"); pgV.click('.sheet [data-act="sheet-close"]'); pgV.wait_for_timeout(150)
+            pgV.click('#tabBar [data-act="go-tab"][data-v="home"]'); pgV.wait_for_timeout(200)
+        # 다크(딥 네이비) 기분 편집 시트 · 질문 답변 시트 대비
+        pgV.evaluate("() => { Unifl.S.state.settings.theme = 'navy'; Unifl.render(); }"); pgV.wait_for_timeout(200)
+        pgV.click('[data-blk="mood"] .mood-half[data-act="mood-edit"]'); pgV.wait_for_timeout(250)
+        audit(pgV, "navy · 기분 편집 시트")
+        touch_audit(pgV, '.sheet button', "navy · 기분 편집 시트 버튼")
+        pgV.click('.sheet [data-act="sheet-close"]'); pgV.wait_for_timeout(150)
+        pgV.evaluate("() => { Unifl.S.state.settings.theme = 'glass'; Unifl.S.state.settings.theme = 'navy'; }")
+        check(pgV.evaluate("() => (window.__rej || []).length") == 0, "v1.1.0 모듈 흐름 unhandled rejection 0")
+        ctxV.close()
+
 
         b.close()
 

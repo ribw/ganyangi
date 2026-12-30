@@ -165,7 +165,7 @@ def main():
     purposes = {(i.get("sizes"), i.get("purpose")) for i in manifest.get("icons", [])}
     check(("512x512", "any") in purposes and ("512x512", "maskable") in purposes, "manifest any + maskable 512 아이콘")
     check("<title>가냥이 키우기</title>" in html, "<title> 가냥이 키우기")
-    check("unifl-v1.0.3" in sw, "sw.js 캐시 이름 unifl-v1.0.3")
+    check("unifl-v1.1.0" in sw, "sw.js 캐시 이름 unifl-v1.1.0")
     for asset in ["index.html", "manifest.json", "data/kr-sigungu.js", "data/world-countries.js", "icon-512-maskable.png"]:
         check(asset in sw, f"sw.js 프리캐시에 {asset}")
     check("cache.match" in sw and "fetch(req)" in sw, "sw.js 캐시 우선 + 백그라운드 갱신")
@@ -233,7 +233,7 @@ def main():
     check(bool(r21070) and r21070[0]["n"] == "남구", "부산 21070 남구는 그대로")
 
     # 4-4-2. v1.0.1 UI/테마 정적 검사
-    check("var VERSION = '1.0.3'" in html, "Core VERSION = 1.0.3")
+    check("var VERSION = '1.1.0'" in html, "Core VERSION = 1.1.0")
     check('name="color-scheme" content="only light"' in html, "Chrome 자동 다크(강제 다크) 차단 meta color-scheme")
     check(".map-prov {" in html and ".map-prov-label" in html and ".map-cont-label" in html, "지도 시·도 외곽선·대륙/시·도 라벨 CSS")
     check(".map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .7; vector-effect: non-scaling-stroke" in html, "지도 경계선 0.7px non-scaling-stroke·색 변수")
@@ -318,6 +318,86 @@ def main():
     check("var s = Math.min(1, Math.max(0, z - 1));" in html and "txMin = W / 2 - cxMax * z" in html, "패닝 클램프: 확대 시 가장자리를 화면 중앙까지 여유 있게")
     check("unitPx()" in html and "S.mapTx = drag.tx + dx / u" in html, "드래그 패닝 1:1(확대 배율 보정)")
     check("function applyMapTransform" in html and "var grow = 1 + 0.12" in html and "var pad = 0.6;" in html, "라벨 화면 크기 일정 · 확대 시 약간 확대 · 겹침 여백 유지")
+
+
+    # 4-9. v1.1.0 모듈형 6종 기능 · 테마 대비 토큰
+    for bid in ["pet", "question", "anniv", "mood", "search", "report"]:
+        check(f"id: '{bid}'" in html, f"v1.1.0 모듈 블록 · {bid}")
+    check("var MODULES = BLOCKS.filter" in html and "MODULE_IDS" in html and "setFeature" in html and "featureOn" in html,
+          "v1.1.0 모듈 정의·기능 플래그(setFeature/featureOn)")
+    check("<h3>기능 ON/OFF</h3>" in html and 'data-act="feat-toggle"' in html and 'role="switch"' in html and 'aria-checked=' in html,
+          "설정 → 기능 ON/OFF 스위치 (role=switch · aria-checked)")
+    check('data-act="feat-toggle"' in html and ".switch { position: relative; width: 52px; height: 44px" in html,
+          "기능 스위치 터치 영역 52×44")
+    check("petSvg" in html and "PET_LEVELS" in html and "function petStatus" in html and "function petInteract" in html and "function petCheckLevel" in html,
+          "v1.1.0 미니 펫: 5단계(아기 알냥~왕관냥) · XP · 1일 1회 쓰다듬기/간식 · 성장 로그")
+    check("var PET_LEVELS = [" in html and all(nm in html for nm in ["아기 알냥", "꼬마냥", "집냥", "멋쟁이냥", "왕관냥"]),
+          "미니 펫 단계 이름 5종")
+    m_q = re.search(r"var QUESTIONS = \[(.*?)\n  \];", html, re.S)
+    q_list = re.findall(r"'([^']+)'", m_q.group(1)) if m_q else []
+    check(len(q_list) >= 100, f"커플 질문 100개 이상 (실제 {len(q_list)}개)")
+    check(len(set(q_list)) == len(q_list) and all(6 <= len(q) <= 60 for q in q_list), "질문 중복 0 · 길이 6~60자")
+    bad_words = ["섹스", "성관계", "포르노", "야동", "자살", "살해", "음란"]
+    check(not any(w in q for q in q_list for w in bad_words), "부적절한 질문 0건")
+    check("function questionOfDay" in html and "function answerQuestion" in html and "function setAnswerOpen" in html and
+          "function heartAnswer" in html and "function addQuestionComment" in html and "function questionHistory" in html,
+          "오늘의 질문: A/B 답변 · 먼저 보기(open) · 하트 · 한마디 · 과거 다시 보기")
+    check('data-form="q-answer"' in html and "qHistList" in html and 'id="qSearch"' in html and 'data-act="q-skip"' in html and 'data-act="q-next"' in html,
+          "질문 답변 폼 · 키워드 검색 · 건너뛰기 · 다른 질문 UI")
+    check("function annivTimeline" in html and "function addMonthsYmd" in html and 'data-act="anniv-base"' in html and
+          "1일 기준 (당일 = 1일)" in html and "0일 기준 (당일 = 0일)" in html and "anBdayA" in html and "anBdayB" in html,
+          "기념일 타임라인: 1일/0일 기준 토글 · 만난 날 + 두 사람 생일 입력")
+    check("[1, 100, 200, 300, 500, 700, 1000]" in html and "k + '주년'" in html and "m + '개월'" in html and "생일'" in html,
+          "기념일 자동 계산: 100/200/300/500/1000일 · 주년 · 월기념일 · 다음 생일")
+    check("function moodStripHtml" in html and "function setMood" in html and "function toggleMoodHeart" in html and
+          "function sheetMoodEdit" in html and 'data-act="mood-edit"' in html and 'data-act="mood-heart"' in html,
+          "오늘의 기분 스트립(홈 상단) · 이모지+한마디 저장 · 하트")
+    check("moodStripHtml" in html and "vis.forEach(function (b) {\n    if (b.id === 'mood') return;" in html,
+          "기분 스트립은 홈 상단 전용 (블록 중복 렌더 없음)")
+    check("function globalSearch" in html and "function memoryList" in html and "function memoryCardHtml" in html and
+          'data-act="gs-filter"' in html and 'data-act="gs-open"' in html and 'data-act="mem-next"' in html,
+          "통합 검색(카테고리 필터 칩 · 결과 탭 이동) + 추억 다시 보기(다른 추억 보기)")
+    check("function reportData" in html and "function reportChartSvg" in html and 'data-act="report-period"' in html and
+          "이번 달" in html and "전체" in html and "rp-bar" in html and "rp-chart" in html,
+          "월간 리포트: 이번 달/전체 탭 · SVG 막대/진행률 바")
+    check("globalSearch" in html and "questionHistory" in html and "fuzzy" not in html,
+          "검색 범위: 일기·맛집·문화·지도·버킷·질문 답변")
+    # 테마 대비 토큰 정적 감사 (라이트 5종 + 다크 navy)
+    def _rgb(h):
+        h = h.lstrip('#')
+        return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+    def _lum(c):
+        def f(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+    def _ratio(a, b):
+        l1, l2 = _lum(a), _lum(b)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    for th in ["glass", "minimal", "rose", "butter", "mono", "navy"]:
+        mm = re.search(r'html\[data-theme="' + th + r'"\] \{(.*?)\n\}', html, re.S)
+        css = mm.group(1) if mm else ""
+        def tok(name):
+            m2 = re.search(r'--' + name + r':\s*(#[0-9A-Fa-f]{6})', css)
+            return _rgb(m2.group(1)) if m2 else None
+        acc, acc2, ink, muted, bg1 = tok("accent"), tok("accent-2"), tok("accent-ink"), tok("muted"), tok("bg1")
+        ok_pairs = acc and acc2 and ink and muted and bg1
+        min_r = min(_ratio(ink, acc), _ratio(ink, acc2), _ratio(muted, bg1)) if ok_pairs else 0
+        check(ok_pairs and min_r >= 4.5, f"테마 {th}: accent/accent-2 위 ink · bg1 위 muted 대비 ≥ 4.5 (최소 {min_r:.2f})")
+        for nm in ["sky", "pink", "danger", "ok", "sun"]:
+            c = tok(nm)
+            check(c is not None and _ratio(c, bg1) >= 4.5, f"테마 {th}: {nm} on bg1 대비 ≥ 4.5" + (f" ({_ratio(c, bg1):.2f})" if c else ""))
+    check(html.count("--sun:") >= 6 and html.count("--crown:") >= 6, "6개 테마 모두 --sun · --crown 토큰 정의")
+    check("#FF5E7E" not in html and "#FF8B6A" not in html, "저대비 구 accent(#FF5E7E/#FF8B6A) 제거")
+    check("var MODULE_IDS_ = ['pet', 'question', 'anniv', 'mood', 'search', 'report']" in gs and
+          "function normalizeFeatures_" in gs and "function normalizePet_" in gs and "function normalizeQuestions_" in gs and
+          "function normalizeMoodState_" in gs,
+          "apps_script.gs: 모듈형 6종 상태 정규화 함수")
+    check("out.features = normalizeFeatures_(src.features, out.blocks)" in gs and "out.pet = normalizePet_(src.pet)" in gs and
+          "out.questions = normalizeQuestions_(src.questions)" in gs and "out.mood = normalizeMoodState_(src.mood)" in gs and
+          "out.anniv = {" in gs,
+          "apps_script.gs: features·pet·questions·mood·anniv 정규화·보존")
+    check("'pet', 'question', 'anniv', 'mood', 'search', 'report'];" in gs, "apps_script.gs: BLOCK_IDS_ 18개 (새 6종 포함)")
 
     for cond, label in checks:
         print(("  ✓ " if cond else "  ✗ ") + label)

@@ -172,7 +172,7 @@ t('인증: PIN·토큰 없으면 pin_required · 잘못된 토큰은 stale_token
   eq(r2.error, 'pin_required'); eq(r2.stale_token, true);
   var r3 = post({ action: 'get_state', token: TOKEN });
   eq(r3.ok, true); eq(r3.rev, 0);
-  eq(r3.state.blocks.length, 12);
+  eq(r3.state.blocks.length, 18);
   eq(r3.state.settings.appName, '가냥이 키우기');
   eq(r3.state.settings.names.a, '파트너 A');
 });
@@ -181,7 +181,7 @@ t('save_state: 정규화 저장 · rev 증가 · baseRev 충돌 감지', functio
   eq(bad.ok, true); eq(bad.rev, 1);
   eq(bad.state.settings.theme, 'glass');
   eq(bad.state.settings.names.a, '파트너 A');
-  eq(bad.state.blocks.length, 12);
+  eq(bad.state.blocks.length, 18);
   eq(bad.state.krmap['37330'].photo.url, '');
   /* 오래된 baseRev → conflict (다른 기기가 최신을 덮지 못한다) */
   var c = post({ action: 'save_state', token: TOKEN, baseRev: 0, state: { settings: { annivDate: '2026-01-01' } } });
@@ -437,4 +437,66 @@ t('v1.0.2 보안: issueAdminCode 는 Utilities.getUuid 기반 난수 · Math.ran
   yes(tk.length >= 24, '토큰 길이 충분');
   yes(String(issueToken_).indexOf('Math.random') < 0, '토큰 발급도 Math.random 미사용');
   STORE['ADMIN_CODE'] = old;
+});
+
+/* ===================== v1.1.0 모듈형 6종 상태 정규화 ===================== */
+t('v1.1.0 서버: 새 블록 6종 포함 18개 블록 · features 동기화 · v1.0.x 데이터 호환', function () {
+  var r = post({ action: 'save_state', token: TOKEN, state: {
+    settings: { annivDate: '2026-01-01' },
+    blocks: [{ id: 'krmap', on: true }, { id: 'habit', on: false }],
+    diary: [{ date: '2026-12-01', title: 'd', body: 'b' }]
+  } });
+  eq(r.ok, true);
+  eq(r.state.blocks.length, 18);
+  var ids = r.state.blocks.map(function (b) { return b.id; });
+  ['pet', 'question', 'anniv', 'mood', 'search', 'report'].forEach(function (id) { yes(ids.indexOf(id) >= 0, '블록 ' + id); });
+  eq(r.state.features.pet, true); eq(r.state.features.mood, true);
+  eq(r.state.blocks.filter(function (b) { return b.id === 'habit'; })[0].on, false, '기존 숨김 유지');
+  eq(r.state.diary.length, 1);
+  /* features:false 로 저장하면 블록도 꺼짐 */
+  var r2 = post({ action: 'save_state', token: TOKEN, state: { features: { pet: false, report: false }, blocks: [{ id: 'pet', on: true }] } });
+  eq(r2.state.features.pet, false);
+  eq(r2.state.blocks.filter(function (b) { return b.id === 'pet'; })[0].on, false);
+  eq(r2.state.features.report, false);
+  eq(r2.state.features.mood, true);
+});
+t('v1.1.0 서버: pet·questions·mood·anniv 상태를 정규화해 보존한다', function () {
+  var r = post({ action: 'save_state', token: TOKEN, state: {
+    pet: { lv: 9, days: { '2026-12-29': { p: 1, s: 1 }, bad: { p: 1 } }, log: [{ kind: 'snack', text: '간식', xp: 5, date: '2026-12-29' }, { text: '' }] },
+    questions: {
+      answers: {
+        q0: { a: { text: '답 A', at: '2026-12-29T00:00:00Z', open: 1 }, b: { text: '답 B' }, hearts: { a: 1, b: 0 }, comments: [{ by: 'b', text: '한마디' }] },
+        q99999: { a: { text: '범위 밖' } }, bad: { a: { text: '잘못' } }
+      },
+      skips: { '2026-12-29': ['q1', 'q99999', 'q1'], bad: ['q2'] }
+    },
+    mood: { days: { '2026-12-29': { a: { e: '🥰', t: '  화이팅  ' }, b: { e: '나쁜값', t: 'x' }, h: { a: 1 } }, bad: { a: { e: '😊' } } } },
+    anniv: { bdayA: '2002-09-07', bdayB: 'bad', base: 'zero' }
+  } });
+  eq(r.ok, true);
+  eq(r.state.pet.lv, 5, 'lv 최대 5');
+  eq(r.state.pet.days['2026-12-29'].p, 1);
+  eq(r.state.pet.days.bad, undefined);
+  eq(r.state.pet.log.length, 1);
+  eq(r.state.pet.log[0].kind, 'snack'); eq(r.state.pet.log[0].xp, 5);
+  eq(r.state.questions.answers.q0.a.text, '답 A');
+  eq(r.state.questions.answers.q0.a.open, 1);
+  eq(r.state.questions.answers.q0.b.text, '답 B');
+  eq(r.state.questions.answers.q0.hearts.a, 1);
+  eq(r.state.questions.answers.q0.comments.length, 1);
+  eq(r.state.questions.answers.q99999, undefined, '범위 밖 질문 id 제거');
+  eq(r.state.questions.answers.bad, undefined);
+  eq(r.state.questions.skips['2026-12-29'].length, 1);
+  eq(r.state.questions.skips.bad, undefined);
+  eq(r.state.mood.days['2026-12-29'].a.t, '화이팅');
+  eq(r.state.mood.days['2026-12-29'].b.e, '😊', '허용 외 이모지 → 기본');
+  eq(r.state.mood.days['2026-12-29'].h.a, 1);
+  eq(r.state.mood.days.bad, undefined);
+  eq(r.state.anniv.bdayA, '2002-09-07'); eq(r.state.anniv.bdayB, ''); eq(r.state.anniv.base, 'zero');
+  /* get_state 왕복에도 그대로 */
+  var g = post({ action: 'get_state', token: TOKEN });
+  eq(g.state.questions.answers.q0.a.text, '답 A');
+  eq(g.state.mood.days['2026-12-29'].a.e, '🥰');
+  eq(g.state.anniv.base, 'zero');
+  eq(g.state.features.mood, true, 'features 없이 저장된 상태는 기본 모두 켜짐');
 });

@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- *  가냥이 키우기 · Google Apps Script 백엔드 (복붙용 단일 파일) · v1.0.2
+ *  가냥이 키우기 · Google Apps Script 백엔드 (붙여넣기용 단일 파일) · v1.1.0
  *  ---------------------------------------------------------------------------
  *  두 사람의 폰에서 홈 보드·지도·기록을 무료로 동기화하고 사진은 Google Drive
  *  전용 폴더에 보관합니다.
@@ -25,6 +25,9 @@
  *     기록의 cat 은 cats 에 있으면 통과, 없으면 기록을 버리지 않고 '미분류'(빈 문자열)로 보존.
  *     관리자 코드는 Utilities.getUuid 기반 난수로 생성하고, 클라이언트에는 내부 err.message 대신
  *     안전한 한국어 일반 오류 메시지만 돌려준다(원문은 console.error 로 기록).
+ *
+ *   - v1.1.0: 모듈형 6종 상태(features·pet·questions·mood·anniv)를 안전하게 정규화·보존한다.
+ *     기존 v1.0.x 데이터는 그대로 호환되고, 새 블록 6종은 BLOCK_IDS_ 에 추가됐다.
  *
  *  배포: 배포 → 새 배포 → 유형 '웹 앱'
  *        실행 계정 '나' · 액세스 권한 '모든 사용자' → 나온 /exec 주소를 앱 설정에 붙여넣기.
@@ -54,7 +57,11 @@ var MAX_TOKENS = 10;
 var ADMIN_LEN = 12;
 var APP_NAME = '가냥이 키우기';
 
-var BLOCK_IDS_ = ['krmap', 'habit', 'culture', 'food', 'album', 'ledger', 'diary', 'worldmap', 'calendar', 'custom', 'bucket', 'dday'];
+var BLOCK_IDS_ = ['krmap', 'habit', 'culture', 'food', 'album', 'ledger', 'diary', 'worldmap', 'calendar', 'custom', 'bucket', 'dday', 'pet', 'question', 'anniv', 'mood', 'search', 'report'];
+var MODULE_IDS_ = ['pet', 'question', 'anniv', 'mood', 'search', 'report'];
+var MOOD_EMOJIS_ = ['😊', '🥰', '😎', '🤩', '🥹', '😌', '😆', '😴', '🤔', '🥲', '🥳', '😢', '😇', '🤗', '😤', '🫠'];
+var PET_LV_MAX_ = 5;
+var Q_MAX_ = 200;
 var THEME_IDS_ = ['minimal', 'glass', 'rose', 'butter', 'mono', 'navy'];
 /* 커스텀 카테고리 (클라이언트 Core.DEFAULT_CATS 와 같은 기본값 — 첫 시작용) */
 var DEFAULT_CATS_ = {
@@ -672,6 +679,90 @@ function normalizeBlocks_(raw) {
   for (var j = 0; j < BLOCK_IDS_.length; j++) if (!seen[BLOCK_IDS_[j]]) out.push({ id: BLOCK_IDS_[j], on: true, title: '' });
   return out;
 }
+/* ---- v1.1.0 모듈 상태 정규화 (클라이언트 Core 와 같은 규칙) ---- */
+function normalizeFeatures_(src, blocks) {
+  var out = {}, s = src && typeof src === 'object' ? src : {};
+  for (var i = 0; i < MODULE_IDS_.length; i++) {
+    var id = MODULE_IDS_[i], b = null;
+    for (var j = 0; j < blocks.length; j++) if (blocks[j].id === id) b = blocks[j];
+    var on = (s[id] !== undefined) ? (s[id] !== false) : (b ? b.on !== false : true);
+    out[id] = !!on;
+    if (b) b.on = !!on;
+  }
+  return out;
+}
+function normalizePet_(raw) {
+  var src = raw && typeof raw === 'object' ? raw : {};
+  var out = { days: {}, log: [], lv: clampInt_(src.lv, 0, PET_LV_MAX_, 0) };
+  var d = src.days && typeof src.days === 'object' ? src.days : {};
+  Object.keys(d).filter(isYmd_).sort().slice(-400).forEach(function (k) {
+    var v = d[k]; if (!v || typeof v !== 'object') return;
+    var cell = { p: v.p ? 1 : 0, s: v.s ? 1 : 0 };
+    if (cell.p || cell.s) out.days[k] = cell;
+  });
+  var lg = Array.isArray(src.log) ? src.log : [];
+  for (var i = 0; i < lg.length && out.log.length < 40; i++) {
+    var e = lg[i]; if (!e || typeof e !== 'object') continue;
+    var text = str_(e.text).slice(0, 80); if (!text) continue;
+    var kind = (e.kind === 'pet' || e.kind === 'snack' || e.kind === 'level') ? e.kind : 'pet';
+    out.log.push({ id: cleanId_(e.id, 'pt'), date: isYmd_(str_(e.date)) ? str_(e.date) : '', at: isoOr_(e.at), kind: kind, text: text, xp: clampInt_(e.xp, 0, 9999, 0) });
+  }
+  return out;
+}
+function qIdxOk_(qid) {
+  var m = /^q(\d+)$/.exec(str_(qid));
+  if (!m) return false;
+  var i = Number(m[1]);
+  return i >= 0 && i < Q_MAX_;
+}
+function normalizeQuestions_(raw) {
+  var src = raw && typeof raw === 'object' ? raw : {};
+  var out = { answers: {}, skips: {} };
+  var ans = src.answers && typeof src.answers === 'object' ? src.answers : {};
+  Object.keys(ans).slice(0, 400).forEach(function (qid) {
+    if (!qIdxOk_(qid)) return;
+    var r = ans[qid]; if (!r || typeof r !== 'object') return;
+    var rec = { a: null, b: null, hearts: { a: 0, b: 0 }, comments: [] };
+    ['a', 'b'].forEach(function (w) {
+      var x = r[w]; if (!x || typeof x !== 'object') return;
+      var t = str_(x.text).trim().slice(0, 300); if (!t) return;
+      rec[w] = { text: t, at: isoOr_(x.at), open: x.open ? 1 : 0 };
+    });
+    if (r.hearts && typeof r.hearts === 'object') rec.hearts = { a: r.hearts.a ? 1 : 0, b: r.hearts.b ? 1 : 0 };
+    var cms = Array.isArray(r.comments) ? r.comments : [];
+    for (var i = 0; i < cms.length && rec.comments.length < 30; i++) {
+      var c = cms[i]; if (!c || typeof c !== 'object') continue;
+      var ct = str_(c.text).trim().slice(0, 300); if (!ct) continue;
+      rec.comments.push({ id: cleanId_(c.id, 'qc'), by: c.by === 'b' ? 'b' : 'a', text: ct, at: isoOr_(c.at) });
+    }
+    if (rec.a || rec.b) out.answers[qid] = rec;
+  });
+  var sk = src.skips && typeof src.skips === 'object' ? src.skips : {};
+  Object.keys(sk).filter(isYmd_).sort().slice(-60).forEach(function (d) {
+    var arr = Array.isArray(sk[d]) ? sk[d] : [], list = [];
+    arr.forEach(function (q) { if (typeof q === 'string' && qIdxOk_(q) && list.indexOf(q) < 0 && list.length < 30) list.push(q); });
+    if (list.length) out.skips[d] = list;
+  });
+  return out;
+}
+function normalizeMoodState_(raw) {
+  var src = raw && typeof raw === 'object' ? raw : {};
+  var out = { days: {} };
+  var d = src.days && typeof src.days === 'object' ? src.days : {};
+  Object.keys(d).filter(isYmd_).sort().slice(-120).forEach(function (k) {
+    var v = d[k]; if (!v || typeof v !== 'object') return;
+    var day = { a: null, b: null, h: { a: 0, b: 0 } };
+    ['a', 'b'].forEach(function (w) {
+      var x = v[w]; if (!x || typeof x !== 'object') return;
+      var e = cleanIcon_(x.e, '😊');
+      if (MOOD_EMOJIS_.indexOf(e) < 0) e = '😊';
+      day[w] = { e: e, t: str_(x.t).replace(/\s+/g, ' ').trim().slice(0, 40), at: isoOr_(x.at) };
+    });
+    if (v.h && typeof v.h === 'object') day.h = { a: v.h.a ? 1 : 0, b: v.h.b ? 1 : 0 };
+    if (day.a || day.b || day.h.a || day.h.b) out.days[k] = day;
+  });
+  return out;
+}
 function normalizeRegionRec_(raw) {
   if (!raw || typeof raw !== 'object') return null;
   var entries = [], es = Array.isArray(raw.entries) ? raw.entries : [];
@@ -705,7 +796,8 @@ function normalizeState_(raw) {
     bg: { photo: null, adj: { x: 50, y: 50, z: 1 } }, blocks: normalizeBlocks_(null),
     cats: { culture: cloneCats_(DEFAULT_CATS_.culture), food: cloneCats_(DEFAULT_CATS_.food), ledger: cloneCats_(DEFAULT_CATS_.ledger) },
     ddays: [], events: [], habit: {}, culture: [], food: [], album: { photos: [], albums: [], feature: null },
-    ledger: { groups: [] }, diary: [], bucket: [], custom: [], krmap: {}, worldmap: {}, updated_at: ''
+    ledger: { groups: [] }, diary: [], bucket: [], custom: [], krmap: {}, worldmap: {}, updated_at: '',
+    features: {}, pet: { days: {}, log: [], lv: 0 }, questions: { answers: {}, skips: {} }, mood: { days: {} }, anniv: { bdayA: '', bdayB: '', base: 'one' }
   };
   var s = src.settings && typeof src.settings === 'object' ? src.settings : {};
   var names = s.names && typeof s.names === 'object' ? s.names : {};
@@ -718,6 +810,7 @@ function normalizeState_(raw) {
   var bg = src.bg && typeof src.bg === 'object' ? src.bg : {};
   out.bg = { photo: cleanPhoto_(bg.photo), adj: cleanAdj_(bg.adj) };
   out.blocks = normalizeBlocks_(src.blocks);
+  out.features = normalizeFeatures_(src.features, out.blocks);
 
   /* 카테고리 (없으면 기본값, 빈 배열이면 빈 그대로 — 0개도 허용) */
   var cs0 = src.cats && typeof src.cats === 'object' ? src.cats : {};
@@ -817,6 +910,16 @@ function normalizeState_(raw) {
   }
   out.krmap = normalizeRegionMap_(src.krmap, /^\d{5}$/);
   out.worldmap = normalizeRegionMap_(src.worldmap, /^(?:\d{1,3}|n\d{1,2})$/);
+  /* v1.1.0 모듈 상태 (없는 v1.0.x 데이터도 그대로 호환) */
+  out.pet = normalizePet_(src.pet);
+  out.questions = normalizeQuestions_(src.questions);
+  out.mood = normalizeMoodState_(src.mood);
+  var an0 = src.anniv && typeof src.anniv === 'object' ? src.anniv : {};
+  out.anniv = {
+    bdayA: isYmd_(str_(an0.bdayA)) ? str_(an0.bdayA) : '',
+    bdayB: isYmd_(str_(an0.bdayB)) ? str_(an0.bdayB) : '',
+    base: an0.base === 'zero' ? 'zero' : 'one'
+  };
   out.updated_at = str_(src.updated_at);
   return out;
 }
