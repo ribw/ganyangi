@@ -828,7 +828,102 @@ def main():
         pg.wait_for_timeout(200)
         pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
         print("\n[I-111 end]")
-        pg.click('[data-act="map-deselect"]'); pg.wait_for_timeout(200)
+        # ---- v1.1.2: 지도 라벨 시인성 — 6테마 라벨 대비 · 얇은 halo · Android Chrome 자동 다크 방어 ----
+        print("\n[I-112] v1.1.2 지도 라벨 시인성 — 6테마 라벨 대비 · 얇은 halo · 자동 다크 방어")
+        SHOT112 = pathlib.Path("/workspace/screenshots/unifl/v1.1.2")
+        SHOT112.mkdir(parents=True, exist_ok=True)
+        label_probe_js = '''() => {
+          const parse = s => (s.match(/[0-9.]+/g) || []).map(Number);
+          const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+          const ratio = (a, b) => { const x = lum(a), y = lum(b); return Math.round((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) * 100) / 100; };
+          const svg = document.getElementById('mapSvg');
+          if (!svg) return null;
+          const reg = svg.querySelector('.map-region:not(.vis)');
+          const lab = Array.from(svg.querySelectorAll('.map-label')).find(t => t.style.display !== 'none');
+          const prov = Array.from(svg.querySelectorAll('.map-prov-label')).find(t => t.style.display !== 'none');
+          if (!reg) return null;
+          const rs = getComputedStyle(reg), bg = parse(rs.fill).slice(0, 3);
+          const info = (el) => { if (!el) return null; const cs = getComputedStyle(el); const fs = parseFloat(cs.fontSize), sw = parseFloat(cs.strokeWidth);
+            return { txt: el.textContent, fill: cs.fill, halo: cs.stroke, ratio: ratio(parse(cs.fill).slice(0,3), bg), fs: fs, sw: sw, haloEm: Math.round(sw / fs * 100) / 100,
+              weight: String(cs.fontWeight), paintOrder: cs.paintOrder, fca: cs.getPropertyValue('forced-color-adjust'), scheme: cs.colorScheme }; };
+          return { theme: document.documentElement.getAttribute('data-theme'), bg: rs.fill,
+            autodark: document.documentElement.classList.contains('autodark'),
+            htmlFca: getComputedStyle(document.documentElement).getPropertyValue('forced-color-adjust'),
+            htmlScheme: getComputedStyle(document.documentElement).colorScheme,
+            county: info(lab), prov: info(prov),
+            vis: Array.from(svg.querySelectorAll('.map-label')).filter(t => t.style.display !== 'none').map(t => t.textContent) };
+        }'''
+        def z1112(theme):
+            pg.evaluate("(th) => { const S = Unifl.S; S.mapSel = null; S.state.settings.theme = th; S.mapZoom = 3.6; S.mapTx = 195 / 0.7647058823529411 - 352 * 3.6; S.mapTy = (400 - 152) / 0.7647058823529411 - 299 * 3.6; Unifl.render(); }", theme)
+            pg.wait_for_timeout(320)
+        for th in ["glass", "minimal", "rose", "butter", "mono", "navy"]:
+            z1112(th)
+            pr = pg.evaluate(label_probe_js)
+            c = pr["county"] if pr else None
+            want_scheme = "dark only" if th == "navy" else "light only"
+            check(bool(c) and pr["theme"] == th and c["ratio"] >= 7 and 0.08 <= c["haloEm"] <= 0.12 and int(c["weight"]) >= 800 and (c["paintOrder"] or "").split()[0] == "stroke" and c["fca"] == "none",
+                  f"v1.1.2 {th} 확대(z≈3.6) 지명 라벨: 대비 ≥ 7:1 · halo 0.10em · weight 800 · paint-order stroke fill · forced-color-adjust none", c)
+            check(pr["htmlFca"] == "none" and pr["htmlScheme"] == want_scheme and c["scheme"] == want_scheme,
+                  f"v1.1.2 {th}: html·라벨 color-scheme {want_scheme} · forced-color-adjust none", {"htmlFca": pr["htmlFca"], "htmlScheme": pr["htmlScheme"], "labScheme": c["scheme"] if c else None})
+            if th == "glass":
+                check(all(x in pr["vis"] for x in ["경주시", "울주군", "청도군"]), "v1.1.2 glass 확대: 경주시·울주군·청도군 라벨 표시", pr["vis"][:12])
+                pg.screenshot(path=str(SHOT112 / "e2e_v112_map_labels_light.png"))
+            if th == "navy":
+                pg.screenshot(path=str(SHOT112 / "e2e_v112_map_labels_dark.png"))
+            pg.evaluate("() => { const S = Unifl.S; S.mapZoom = 1; S.mapTx = 0; S.mapTy = 0; Unifl.render(); }")
+            pg.wait_for_timeout(250)
+            pr1 = pg.evaluate(label_probe_js)
+            pv = pr1["prov"] if pr1 else None
+            check(bool(pv) and pv["ratio"] >= 7 and 0.08 <= pv["haloEm"] <= 0.13 and int(pv["weight"]) >= 900 and (pv["paintOrder"] or "").split()[0] == "stroke",
+                  f"v1.1.2 {th} 전체 보기 시·도 라벨: 대비 ≥ 7:1 · halo 0.11em · weight 900", pv)
+        # 자동 다크(Chrome 강제 다크) 감지 시 html.autodark → 지도 딥 네이비 톤(#FFFFFF + #101A30) 고정
+        z1112("glass")
+        ad = pg.evaluate("() => { document.documentElement.classList.add('autodark'); return Unifl.detectAutoDark(); }")
+        check(ad is False, "v1.1.2 일반 Chromium 에서 detectAutoDark() = false (canvas 흰색)", ad)
+        prA = pg.evaluate(label_probe_js)
+        cA = prA["county"] if prA else None
+        check(bool(cA) and prA["autodark"] and cA["fill"] == "rgb(255, 255, 255)" and cA["halo"] == "rgb(16, 26, 48)" and prA["bg"] == "rgb(34, 53, 93)" and cA["ratio"] >= 7,
+              "v1.1.2 html.autodark: 지도 라벨 #FFFFFF + 테두리 #101A30 · 배경 #22355D(자동 반전 대신 의도한 딥 네이비)", {"fill": cA["fill"] if cA else None, "halo": cA["halo"] if cA else None, "bg": prA["bg"], "ratio": cA["ratio"] if cA else None})
+        pg.evaluate("() => document.documentElement.classList.remove('autodark')")
+        # 전주 · 대전 확대 라벨
+        for q in ["전주", "대전"]:
+            pg.evaluate("() => { const S = Unifl.S; S.state.settings.theme = 'glass'; S.mapSel = null; Unifl.render(); }")
+            pg.wait_for_timeout(200)
+            pg.click('[data-act="map-search"]'); pg.wait_for_timeout(250)
+            pg.fill('#srchInput', q); pg.wait_for_timeout(250)
+            pg.locator('#srchList [data-act="ms-pick"]').first.click(); pg.wait_for_timeout(550)
+            prQ = pg.evaluate(label_probe_js)
+            cQ = prQ["county"] if prQ else None
+            check(bool(cQ) and prQ["theme"] == "glass" and cQ["ratio"] >= 7 and 0.08 <= cQ["haloEm"] <= 0.12,
+                  f"v1.1.2 '{q}' 검색 → 확대 지명 라벨 대비 ≥ 7:1 · halo 0.10em", cQ)
+            pg.click('[data-act="map-deselect"]'); pg.wait_for_timeout(200)
+        pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
+        # OS 다크 모드 + 수동 선택 없음 → 딥 네이비로 시작(자동 다크 반전 회피), 수동 선택은 OS 다크보다 우선
+        ctxD = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR", color_scheme="dark", reduced_motion="reduce")
+        ctxD.add_init_script("window.__rej = []; window.addEventListener('unhandledrejection', function (e) { window.__rej.push(String((e.reason && e.reason.stack) || e.reason)); });")
+        pgD = ctxD.new_page()
+        pgD.on("console", lambda m: errors.append("console." + m.type + ": " + m.text) if m.type == "error" else None)
+        pgD.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
+        pgD.on("dialog", lambda d: d.accept())
+        pgD.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
+        pgD.wait_for_timeout(900)
+        d1 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual, stateTheme: Unifl.S.state.settings.theme, auto: Unifl.detectAutoDark() })")
+        check(d1["th"] == "navy" and d1["man"] is False and d1["stateTheme"] == "glass" and d1["auto"] is False,
+              "v1.1.2 OS 다크 + 수동 선택 없음 → 딥 네이비로 시작(상태 기본 glass 유지 · 자동 다크 감지 false)", d1)
+        pgD.click('#tabBar [data-act="go-tab"][data-v="settings"]'); pgD.wait_for_timeout(300)
+        act_tile = pgD.evaluate("() => { const b = document.querySelector('.theme-tile.on'); return b ? b.getAttribute('data-v') : ''; }")
+        check(act_tile == "navy", "v1.1.2 설정 → 테마: OS 다크 자동 선택 시 딥 네이비 타일 활성 표시", act_tile)
+        pgD.click('[data-act="set-theme"][data-v="glass"]'); pgD.wait_for_timeout(300)
+        d2 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual, pref: JSON.parse(localStorage.getItem(Unifl.Core.PREF_KEY) || '{}') })")
+        check(d2["th"] == "glass" and d2["man"] is True and d2["pref"].get("themeManual") is True,
+              "v1.1.2 설정 → 테마에서 글래스 수동 선택 → themeManual 기록 + glass 적용", d2)
+        pgD.reload(wait_until="load"); pgD.wait_for_timeout(900)
+        d3 = pgD.evaluate("() => ({ th: document.documentElement.getAttribute('data-theme'), man: Unifl.S.themeManual })")
+        check(d3["th"] == "glass" and d3["man"] is True, "v1.1.2 수동 선택(라이트)은 OS 다크 모드보다 우선 — 새로고침 후에도 glass 유지", d3)
+        ctxD.close()
+        print("\n[I-112 end]")
+        pg.evaluate("() => { const S = Unifl.S; S.state.settings.theme = 'glass'; S.mapSel = null; S.mapZoom = 1; S.mapTx = 0; S.mapTy = 0; Unifl.render(); }")
+        pg.wait_for_timeout(250)
         pg.click('[data-act="map-fit"]'); pg.wait_for_timeout(250)
         # 청송군 탭
         click_region(pg, "37330")
@@ -1236,7 +1331,7 @@ def main():
         path = dl.value.path()
         raw = pathlib.Path(path).read_text(encoding="utf-8")
         backup = json.loads(raw)
-        check(backup.get("app") == "couple-unifl" and backup.get("version") == "1.1.1" and len(backup["state"]["blocks"]) == 18, "JSON 내보내기 (v1.1.1 · 18블록)")
+        check(backup.get("app") == "couple-unifl" and backup.get("version") == "1.1.2" and len(backup["state"]["blocks"]) == 18, "JSON 내보내기 (v1.1.2 · 18블록)")
         check("data:image" not in raw and "base64" not in raw, "JSON 내보내기는 메타데이터만(사진 원본 base64 없음)")
         # 새로고침 후 배경 사진(IndexedDB) 유지 확인
         pg.reload()
@@ -2012,7 +2107,7 @@ def main():
             sw_ok = False
         check(sw_ok, "SW 등록·활성화(skipWaiting)·clients.claim → 페이지 제어")
         keysW = pgW.evaluate("async () => (await caches.keys())")
-        check("unifl-v1.1.1" in keysW, "새 캐시 unifl-v1.1.1 생성", keysW)
+        check("unifl-v1.1.2" in keysW, "새 캐시 unifl-v1.1.2 생성", keysW)
         pgW.evaluate("() => { window.__swMark = 'before'; }")
         pgW.evaluate("() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))")
         reloadedW = True
@@ -2021,7 +2116,7 @@ def main():
         except Exception:
             reloadedW = False
         check(reloadedW, "controllerchange → 한 번 자동 새로고침 (최신 화면)")
-        check(pgW.evaluate("() => Unifl.Core.VERSION") == "1.1.1", "새로고침 후 최신 버전 1.1.1")
+        check(pgW.evaluate("() => Unifl.Core.VERSION") == "1.1.2", "새로고침 후 최신 버전 1.1.2")
         pgW.wait_for_timeout(800)
         check(pgW.evaluate("() => !!navigator.serviceWorker.controller && window.__swMark === undefined"), "재로딩 루프 없음 (1회만 새로고침)")
         ctxW.close()

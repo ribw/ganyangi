@@ -165,7 +165,7 @@ def main():
     purposes = {(i.get("sizes"), i.get("purpose")) for i in manifest.get("icons", [])}
     check(("512x512", "any") in purposes and ("512x512", "maskable") in purposes, "manifest any + maskable 512 아이콘")
     check("<title>가냥이 키우기</title>" in html, "<title> 가냥이 키우기")
-    check("unifl-v1.1.1" in sw, "sw.js 캐시 이름 unifl-v1.1.1")
+    check("unifl-v1.1.2" in sw and "unifl-v1.1.1" not in sw, "sw.js 캐시 이름 unifl-v1.1.2")
     for asset in ["index.html", "manifest.json", "data/kr-sigungu.js", "data/world-countries.js", "icon-512-maskable.png"]:
         check(asset in sw, f"sw.js 프리캐시에 {asset}")
     check("cache.match" in sw and "fetch(req)" in sw, "sw.js 캐시 우선 + 백그라운드 갱신")
@@ -233,7 +233,7 @@ def main():
     check(bool(r21070) and r21070[0]["n"] == "남구", "부산 21070 남구는 그대로")
 
     # 4-4-2. v1.0.1 UI/테마 정적 검사
-    check("var VERSION = '1.1.1'" in html, "Core VERSION = 1.1.1")
+    check("var VERSION = '1.1.2'" in html, "Core VERSION = 1.1.2")
     check('name="color-scheme" content="only light"' in html, "Chrome 자동 다크(강제 다크) 차단 meta color-scheme")
     check(".map-prov {" in html and ".map-prov-label" in html and ".map-cont-label" in html, "지도 시·도 외곽선·대륙/시·도 라벨 CSS")
     check(".map-region { fill: var(--map-fill); stroke: var(--map-stroke); stroke-width: .7; vector-effect: non-scaling-stroke" in html, "지도 경계선 0.7px non-scaling-stroke·색 변수")
@@ -301,11 +301,11 @@ def main():
     check(".map-prov { fill: none; stroke: var(--map-prov); stroke-width: 1.3; vector-effect: non-scaling-stroke" in html, "시·도 외곽선 1.3px non-scaling-stroke CSS")
     check(".map-hi { fill: none; stroke: var(--accent); stroke-width: 2.2; vector-effect: non-scaling-stroke" in html, "선택 강조 .map-hi: 포인트 컬러 2.2px non-scaling-stroke CSS")
     lbl_css = html[html.index(".map-label {"):html.index(".map-label.anchor-start")]
-    check("calc(var(--lbl, 10.5px) * .16)" in lbl_css and "non-scaling-stroke" not in lbl_css, "지역 라벨 halo: non-scaling-stroke 제거 · font-size 에 비례(0.16em)")
-    prov_lbl_css = html[html.index(".map-prov-label {"):html.index(".map-cont-label {")]
-    cont_lbl_css = html[html.index(".map-cont-label {"):].split("}")[0]
-    check("non-scaling-stroke" not in prov_lbl_css and "calc(var(--lbl, 10.5px) * .18)" in prov_lbl_css, "시·도 라벨 halo 도 font-size 에 비례(0.18em)")
-    check("non-scaling-stroke" not in cont_lbl_css and "calc(var(--lbl, 10.5px) * .14)" in cont_lbl_css, "대륙 라벨 halo 도 font-size 에 비례(0.14em)")
+    check("calc(var(--lbl, 10.5px) * .10)" in lbl_css and "non-scaling-stroke" not in lbl_css, "지역 라벨 halo: non-scaling-stroke 제거 · font-size 에 비례(0.10em)")
+    prov_lbl_css = html[html.index("\n.map-prov-label {"):html.index("\n.map-cont-label {")]
+    cont_lbl_css = html[html.index("\n.map-cont-label {"):].split("}")[0]
+    check("non-scaling-stroke" not in prov_lbl_css and "calc(var(--lbl, 10.5px) * .11)" in prov_lbl_css, "시·도 라벨 halo 도 font-size 에 비례(0.11em)")
+    check("non-scaling-stroke" not in cont_lbl_css and "calc(var(--lbl, 10.5px) * .10)" in cont_lbl_css, "대륙 라벨 halo 도 font-size 에 비례(0.10em)")
     check('class="map-hi"' in html and "selD" in html and "hi +\n    (labels" in html, "mapSvgInner: 선택 지역 .map-hi 오버레이(시·도 선 위 · 라벨 아래)")
     check("MAP_MIN_ZOOM = 1, MAP_MAX_ZOOM = 8" in html and "MAP_DRAG_PX = 7" in html and "MAP_DBL_MS" in html and "MAP_TAP_WAIT_MS" in html, "지도 제스처 상수(1×~8× · 드래그 7px · 더블탭 구분 시간)")
     check("startPinch" in html and "pointerdown" in html and "pointermove" in html and "pointerup" in html and "pointercancel" in html, "Pointer Events 기반 멀티포인터 핀치·드래그")
@@ -506,6 +506,34 @@ def main():
     check(near_all <= 32, f"v1.1.1 전국 잔여 미세 이중(0.32 이내) {near_all}변 (v1.1.0 616변 → 용접 후)")
     check("# v1.1.1" in kr or "v1.1.1" in kr, "kr-sigungu.js 주석: v1.1.1 토폴로지 용접 표기")
     check("v1.1.1: provinces[].d 는 251개 구역 경계 선분에서 직접 파생" in html, "index.html: 시·도 외곽선 파생 주석")
+
+    # 4-12. v1.1.2 지도 글자 시인성 강화 · Android Chrome 자동 다크 방어
+    check("paint-order: stroke fill" in lbl_css and "font-weight: 800" in lbl_css and "stroke-linejoin: round" in lbl_css,
+          "지역 라벨 CSS: paint-order: stroke fill · font-weight 800 · stroke-linejoin round")
+    check("paint-order: stroke fill" in prov_lbl_css and "paint-order: stroke fill" in cont_lbl_css,
+          "시·도 · 대륙 라벨 CSS: paint-order: stroke fill")
+    check("opacity: .78" in cont_lbl_css, "대륙 라벨 opacity .5 → .78 상향")
+    check(html.count("--map-label: #111827") == 2 and "--map-label: #34101F" in html and "--map-label: #33240C" in html and "--map-label: #101014" in html,
+          "라이트 5테마 --map-label 딥 잉크(#111827/#34101F/#33240C/#101014) + 흰 halo")
+    check("--map-label: #FFFFFF; --map-halo: #101A30" in html, "딥 네이비 --map-label #FFFFFF + --map-halo #101A30")
+    check(html.count("--map-halo: #FFFFFF") == 5 and "--map-halo: #F3F1F7" not in html and "--map-halo: #14203A" not in html,
+          "라이트 5테마 --map-halo 순백 통일(이전 #F3F1F7/#FFF7FA/#FFFDF7 혼재 정리)")
+    check('html { color-scheme: only light; forced-color-adjust: none; }' in html and 'html[data-theme="navy"] { color-scheme: only dark; forced-color-adjust: none; }' in html,
+          "html: color-scheme only light/dark + forced-color-adjust none")
+    check("svg, svg text, .map-label, .map-prov-label, .map-cont-label { color-scheme: only light; forced-color-adjust: none; }" in html,
+          "SVG·지도 라벨 3종에도 color-scheme only light + forced-color-adjust none")
+    check('html[data-theme="navy"] svg, html[data-theme="navy"] svg text' in html, "딥 네이비 SVG·라벨은 color-scheme only dark")
+    check('name="supported-color-schemes" content="light"' in html, "meta supported-color-schemes=light 보강")
+    check('html:not([data-theme="navy"]).autodark' in html and '--map-fill: #22355D' in html and 'html.autodark .map-label.sel { fill: #FFFFFF; }' in html,
+          "html.autodark: 자동 다크 감지 시 지도 딥 네이비 톤(#FFFFFF 글자 + #101A30 테두리) 고정")
+    check("function detectAutoDark" in html and "background-color:canvas;color-scheme:light" in html and "classList.toggle('autodark'" in html,
+          "detectAutoDark(): canvas 감지(Chrome 문서 방식) → html.autodark 토글")
+    check("function effTheme" in html and "S.themeManual" in html and "themeManual: !!o.themeManual" in html and "themeManual: !!S.themeManual" in html,
+          "effTheme(): 수동 테마(S.themeManual)가 OS 다크 모드보다 우선 · 기기 pref 에 저장")
+    seg_theme = html[html.index("'set-theme': function (el)"):html.index("'bg-upload'")]
+    check("S.themeManual = true" in seg_theme and "savePref()" in seg_theme, "설정 → 테마 선택 시 수동 선택 기록(themeManual)")
+    check("function osPrefersDark" in html and "mqDark.addEventListener('change'" in html, "OS 다크 모드 변경 감지 → 수동 선택이 없을 때만 재렌더")
+    check("if (fresh && window.matchMedia" not in html and "prefers-color-scheme: dark" in html, "첫 실행 한정 theme 변조 제거 → effTheme() 자동 다크 기본값")
 
     for cond, label in checks:
         print(("  ✓ " if cond else "  ✗ ") + label)

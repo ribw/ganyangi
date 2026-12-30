@@ -1,11 +1,12 @@
 <!doctype html>
-<!-- 가냥이 키우기 v1.1.1 · 커플 홈 보드 PWA (오프라인 지도 · 캘린더 · 기록장 · 모듈 6종) -->
+<!-- 가냥이 키우기 v1.1.2 · 커플 홈 보드 PWA (오프라인 지도 · 캘린더 · 기록장 · 모듈 6종) -->
 <html lang="ko" data-theme="glass">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#F3F1F7">
 <meta name="color-scheme" content="only light">
+<meta name="supported-color-schemes" content="light">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -17,7 +18,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
 /* ==========================================================================
-   가냥이 키우기 · style.css  (v1.1.1)
+   가냥이 키우기 · style.css  (v1.1.2)
    모바일 390×844 최적화 · 6종 테마 프리셋 · 글래스모피즘 카드
    ========================================================================== */
 :root {
@@ -39,7 +40,7 @@ html[data-theme="glass"] {
   --accent-soft: rgba(194,24,74,.10); --accent-ink: #FFFFFF;
   --line: rgba(27,27,34,.08); --chip: rgba(255,255,255,.62); --chip-ink: #2A2B35;
   --map-fill: #DCE2EF; --map-stroke: #8B98B4; --map-vis: #FFB3AA; --map-sel: #1E2A52;
-  --map-label: #2E3444; --map-halo: #F3F1F7; --map-prov: #4E5E80;
+  --map-label: #111827; --map-halo: #FFFFFF; --map-prov: #4E5E80;
   --today-bg: #1B1B22; --today-fg: #FFFFFF;
   --nav-bg: rgba(255,255,255,.64); --shadow: 0 10px 30px rgba(40,30,60,.08);
   --input-bg: rgba(255,255,255,.72); --input-border: rgba(27,27,34,.10);
@@ -56,7 +57,7 @@ html[data-theme="minimal"] {
   --accent-soft: rgba(194,24,74,.10); --accent-ink: #FFFFFF;
   --line: rgba(20,20,30,.07); --chip: #F1F2F6; --chip-ink: #2A2B35;
   --map-fill: #DDE2ED; --map-stroke: #8792AA; --map-vis: #FFBDB4; --map-sel: #1E2A52;
-  --map-label: #2E3444; --map-halo: #FFFFFF; --map-prov: #4E5E80;
+  --map-label: #111827; --map-halo: #FFFFFF; --map-prov: #4E5E80;
   --today-bg: #17181C; --today-fg: #FFFFFF;
   --nav-bg: rgba(255,255,255,.88); --shadow: 0 6px 20px rgba(20,20,40,.06);
   --input-bg: #F7F8FA; --input-border: rgba(20,20,30,.10);
@@ -73,7 +74,7 @@ html[data-theme="rose"] {
   --accent-soft: rgba(176,24,79,.10); --accent-ink: #FFFFFF;
   --line: rgba(58,34,48,.08); --chip: rgba(255,255,255,.72); --chip-ink: #5A3A4A;
   --map-fill: #F0D0DD; --map-stroke: #B5819A; --map-vis: #EE93B1; --map-sel: #5A2440;
-  --map-label: #4A2A3A; --map-halo: #FFF7FA; --map-prov: #8E4F6E;
+  --map-label: #34101F; --map-halo: #FFFFFF; --map-prov: #8E4F6E;
   --today-bg: #3A2230; --today-fg: #FFFFFF;
   --nav-bg: rgba(255,248,251,.78); --shadow: 0 10px 30px rgba(160,60,100,.10);
   --input-bg: rgba(255,255,255,.82); --input-border: rgba(58,34,48,.10);
@@ -90,7 +91,7 @@ html[data-theme="butter"] {
   --accent-soft: rgba(154,82,0,.10); --accent-ink: #FFFFFF;
   --line: rgba(59,47,30,.08); --chip: rgba(255,255,255,.74); --chip-ink: #4A3A22;
   --map-fill: #F1DDB4; --map-stroke: #BE9A5E; --map-vis: #F2B65F; --map-sel: #4A3A1E;
-  --map-label: #4A3A22; --map-halo: #FFFDF7; --map-prov: #96733C;
+  --map-label: #33240C; --map-halo: #FFFFFF; --map-prov: #96733C;
   --today-bg: #3B2F1E; --today-fg: #FFFFFF;
   --nav-bg: rgba(255,251,238,.82); --shadow: 0 10px 30px rgba(140,100,30,.10);
   --input-bg: rgba(255,255,255,.85); --input-border: rgba(59,47,30,.10);
@@ -107,7 +108,7 @@ html[data-theme="mono"] {
   --accent-soft: rgba(0,0,0,.06); --accent-ink: #FFFFFF;
   --line: rgba(0,0,0,.08); --chip: #F0F0F2; --chip-ink: #1A1A1E;
   --map-fill: #E1E1E6; --map-stroke: #92929C; --map-vis: #B3B3BD; --map-sel: #111114;
-  --map-label: #303036; --map-halo: #FFFFFF; --map-prov: #5C5C66;
+  --map-label: #101014; --map-halo: #FFFFFF; --map-prov: #5C5C66;
   --today-bg: #111114; --today-fg: #FFFFFF;
   --nav-bg: rgba(255,255,255,.9); --shadow: 0 6px 20px rgba(0,0,0,.07);
   --input-bg: #F6F6F7; --input-border: rgba(0,0,0,.10);
@@ -124,7 +125,7 @@ html[data-theme="navy"] {
   --accent-soft: rgba(255,124,147,.16); --accent-ink: #1B1020;
   --line: rgba(255,255,255,.08); --chip: rgba(255,255,255,.08); --chip-ink: #E6EEFF;
   --map-fill: #22355D; --map-stroke: #86A0D4; --map-vis: #B8577A; --map-sel: #C7D6FF;
-  --map-label: #DCE7FF; --map-halo: #14203A; --map-prov: #E3EBFF;
+  --map-label: #FFFFFF; --map-halo: #101A30; --map-prov: #E3EBFF;
   --today-bg: #F2F6FF; --today-fg: #0B1222;
   --nav-bg: rgba(16,26,48,.74); --shadow: 0 12px 34px rgba(0,0,0,.35);
   --input-bg: rgba(255,255,255,.07); --input-border: rgba(255,255,255,.12);
@@ -133,10 +134,22 @@ html[data-theme="navy"] {
   --pet-body: #FFA27A; --pet-accent: #FF7C93; --pet-line: #FFE9E0;
 }
 
+/* v1.1.2: Android Chrome 자동 다크(강제 다크)가 감지되면(html.autodark) 자동 반전에 맡기지 않고
+   라이트 테마의 지도만 앱이 의도한 딥 네이비 톤(흰 글자 #FFFFFF + 어두운 테두리 #101A30)으로 고정한다 */
+html:not([data-theme="navy"]).autodark {
+  --map-fill: #22355D; --map-stroke: #86A0D4; --map-vis: #B8577A; --map-label: #FFFFFF; --map-halo: #101A30;
+}
+html.autodark .map-label.sel { fill: #FFFFFF; }
+html.autodark .map-cont-label { opacity: .82; }
+
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; padding: 0; }
-html { color-scheme: only light; }
-html[data-theme="navy"] { color-scheme: only dark; }
+/* v1.1.2: Android Chrome 자동 다크(강제 다크) 방어 — 문서·SVG·지도 라벨 모두 자동 색 반전에서 제외한다.
+   설정 → 테마의 수동 선택(라이트 5종 / 딥 네이비)은 그대로 최우선으로 유지된다. */
+html { color-scheme: only light; forced-color-adjust: none; }
+html[data-theme="navy"] { color-scheme: only dark; forced-color-adjust: none; }
+svg, svg text, .map-label, .map-prov-label, .map-cont-label { color-scheme: only light; forced-color-adjust: none; }
+html[data-theme="navy"] svg, html[data-theme="navy"] svg text, html[data-theme="navy"] .map-label, html[data-theme="navy"] .map-prov-label, html[data-theme="navy"] .map-cont-label { color-scheme: only dark; forced-color-adjust: none; }
 body {
   font-family: var(--font); color: var(--text); background: var(--bg1);
   font-size: 15px; line-height: 1.45; letter-spacing: -0.02em;
@@ -322,12 +335,14 @@ a { color: var(--accent); }
 .mini-map .map-region { stroke-width: .45; }
 .map-prov { fill: none; stroke: var(--map-prov); stroke-width: 1.3; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
 .map-hi { fill: none; stroke: var(--accent); stroke-width: 2.2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
-/* 라벨 halo 는 non-scaling-stroke 를 쓰지 않고 font-size(--lbl)에 비례시켜 글자와 함께 정확히 확대/축소 → 뭉개짐 없음 */
-.map-label { fill: var(--map-label); font-size: var(--lbl, 10.5px); font-weight: 700; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke; stroke: var(--map-halo); stroke-width: calc(var(--lbl, 10.5px) * .16); stroke-linejoin: round; }
+/* 라벨 halo 는 non-scaling-stroke 를 쓰지 않고 font-size(--lbl)에 비례시켜 글자와 함께 정확히 확대/축소 → 뭉개짐 없음
+   v1.1.2: 지도 라벨 3종 — 딥 네이비·라이트 모두 진한 글자(또는 흰 글자) + 얇은 halo(paint-order: stroke fill · 0.10~0.11em) · font-weight 800~900.
+   이전 0.16~0.18em 의 두꺼운 halo 가 글자 속을 먹거나 자동 다크 반전에서 연회색 글자 + 흰 테두리로 뭉개지던 문제를 고쳤다 */
+.map-label { fill: var(--map-label); font-size: var(--lbl, 10.5px); font-weight: 800; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke fill; stroke: var(--map-halo); stroke-width: calc(var(--lbl, 10.5px) * .10); stroke-linejoin: round; stroke-linecap: round; }
 .map-label.anchor-start { text-anchor: start; }
 .map-label.sel { font-weight: 900; fill: var(--text); }
-.map-prov-label { fill: var(--map-label); font-size: calc(var(--lbl, 10.5px) * 1.12); font-weight: 900; letter-spacing: -0.02em; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke; stroke: var(--map-halo); stroke-width: calc(var(--lbl, 10.5px) * .18); stroke-linejoin: round; }
-.map-cont-label { fill: var(--map-label); opacity: .5; font-size: calc(var(--lbl, 10.5px) * 1.5); font-weight: 900; letter-spacing: .14em; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke; stroke: var(--map-halo); stroke-width: calc(var(--lbl, 10.5px) * .14); stroke-linejoin: round; }
+.map-prov-label { fill: var(--map-label); font-size: calc(var(--lbl, 10.5px) * 1.12); font-weight: 900; letter-spacing: -0.02em; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke fill; stroke: var(--map-halo); stroke-width: calc(var(--lbl, 10.5px) * .11); stroke-linejoin: round; stroke-linecap: round; }
+.map-cont-label { fill: var(--map-label); opacity: .78; font-size: calc(var(--lbl, 10.5px) * 1.5); font-weight: 900; letter-spacing: .14em; text-anchor: middle; dominant-baseline: middle; pointer-events: none; paint-order: stroke fill; stroke: var(--map-halo); stroke-width: calc(var(--lbl, 10.5px) * .10); stroke-linejoin: round; stroke-linecap: round; }
 
 .habit-counts { display: flex; gap: 12px; font-size: 13px; font-weight: 800; color: var(--muted); margin-bottom: 12px; flex-wrap: wrap; }
 .habit-counts b { color: var(--text); font-weight: 900; margin-left: 3px; }
@@ -792,7 +807,7 @@ button.t44 { display: inline-flex; align-items: center; justify-content: center;
    ========================================================================== */
 var Core = (function () {
   var APP = 'couple-unifl';
-  var VERSION = '1.1.1';
+  var VERSION = '1.1.2';
   var APP_NAME_DEFAULT = '가냥이 키우기';
   var STORE_KEY = 'unifl.state.v1';
   var CFG_KEY = 'unifl.cfg.v1';
@@ -2827,7 +2842,7 @@ var S = {
   albumTab: 'photos', albumOpen: null,
   cultureCat: '', foodCat: '', foodSort: 'recent',
   form: null, draftPhotos: [],
-  me: 'a',
+  me: 'a', themeManual: false,
   qIdx: null, qPeriod: 'all', qQuery: '', gsQuery: '', gsFilter: 'all', memSeed: 0, reportPeriod: 'month', focusId: '',
   cfg: { url: '', token: '', remember: true, pinSet: false },
   pin: '', cloud: { conn: 'local', lastSync: '', err: '' }, rev: 0, unlocked: false,
@@ -2864,10 +2879,10 @@ function saveCfg() {
   try { localStorage.setItem(Core.CFG_KEY, JSON.stringify(S.cfg)); } catch (e) {}
 }
 function loadPref() {
-  try { var o = JSON.parse(localStorage.getItem(Core.PREF_KEY) || '{}'); return { me: o.me === 'b' ? 'b' : 'a' }; }
-  catch (e) { return { me: 'a' }; }
+  try { var o = JSON.parse(localStorage.getItem(Core.PREF_KEY) || '{}'); return { me: o.me === 'b' ? 'b' : 'a', themeManual: !!o.themeManual }; }
+  catch (e) { return { me: 'a', themeManual: false }; }
 }
-function savePref() { try { localStorage.setItem(Core.PREF_KEY, JSON.stringify({ me: S.me })); } catch (e) {} }
+function savePref() { try { localStorage.setItem(Core.PREF_KEY, JSON.stringify({ me: S.me, themeManual: !!S.themeManual })); } catch (e) {} }
 
 /* ---------- 사진 저장소: IndexedDB(체험 모드·오프라인 캐시) ---------- */
 var PhotoStore = {
@@ -3425,9 +3440,36 @@ function render() {
   renderLock();
 }
 
+function osPrefersDark() {
+  try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { return false; }
+}
+/* v1.1.2: 설정 → 테마에서 사용자가 직접 고른 테마(S.themeManual)가 최우선.
+   수동 선택이 없으면 기기(OS) 다크 모드에서 딥 네이비로 시작해 Android Chrome 자동 다크 반전을 피한다 */
+function effTheme() {
+  if (!S.themeManual && osPrefersDark()) return 'navy';
+  return S.state.settings.theme;
+}
+/* Android Chrome 자동 다크(강제 다크) 감지 — Chrome 문서의 canvas 감지법.
+   color-scheme: light 인 숨은 div 의 canvas 색이 흰색이 아니면 자동 다크가 켜진 것 */
+function detectAutoDark() {
+  var d = null;
+  try {
+    d = doc.createElement('div');
+    d.setAttribute('aria-hidden', 'true');
+    d.style.cssText = 'display:none;background-color:canvas;color-scheme:light;';
+    doc.body.appendChild(d);
+    var bg = getComputedStyle(d).backgroundColor;
+    return !!bg && bg !== 'rgb(255, 255, 255)' && bg !== 'transparent';
+  } catch (e) { return false; }
+  finally { try { if (d && d.parentNode) d.parentNode.removeChild(d); } catch (e2) {} }
+}
 function renderBg() {
-  var el = $('bgLayer'), th = S.state.settings.theme;
+  var el = $('bgLayer'), th = effTheme();
   doc.documentElement.setAttribute('data-theme', th);
+  /* v1.1.2: 자동 다크가 라이트 테마를 강제 반전 중이면 html.autodark — 지도만 딥 네이비 톤으로 고정 */
+  var ad = false;
+  try { ad = th !== 'navy' && detectAutoDark(); } catch (e) {}
+  doc.documentElement.classList.toggle('autodark', ad);
   var meta = doc.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', th === 'navy' ? '#0B1222' : (th === 'butter' ? '#FFEFCB' : (th === 'rose' ? '#F8DDE7' : '#F3F1F7')));
   var bgp = S.state.bg.photo;
@@ -5088,9 +5130,10 @@ function renderSettings() {
     Core.AVATARS.map(function (e) { return '<button class="' + (st.settings.icons.b === e ? 'on' : '') + '" data-act="set-icon" data-who="b" data-v="' + e + '" aria-pressed="' + (st.settings.icons.b === e ? 'true' : 'false') + '">' + e + '</button>'; }).join('') + '</div>' +
     '<button class="btn primary" data-act="save-profile" style="margin-top:12px">프로필 저장</button></section>';
 
+  var curTh = effTheme();
   h += '<section class="card set-sec"><div class="chead"><span class="cico">🎨</span><h3>테마</h3></div><div class="theme-grid">' +
     Core.THEMES.map(function (t) {
-      return '<button class="theme-tile' + (st.settings.theme === t.id ? ' on' : '') + '" data-act="set-theme" data-v="' + t.id + '" aria-pressed="' + (st.settings.theme === t.id ? 'true' : 'false') + '"><span class="sw" style="background:' + t.sw[0] + '"><i style="background:' + t.sw[1] + '"></i><b style="background:' + t.sw[2] + '"></b></span><span>' + t.name + '</span></button>';
+      return '<button class="theme-tile' + (curTh === t.id ? ' on' : '') + '" data-act="set-theme" data-v="' + t.id + '" aria-pressed="' + (curTh === t.id ? 'true' : 'false') + '"><span class="sw" style="background:' + t.sw[0] + '"><i style="background:' + t.sw[1] + '"></i><b style="background:' + t.sw[2] + '"></b></span><span>' + t.name + '</span></button>';
     }).join('') + '</div></section>';
 
   var bsrc = st.bg.photo ? photoSrc(st.bg.photo) : '';
@@ -5618,7 +5661,7 @@ var ACTIONS = {
     S.state.settings.names = { a: a || Core.DEF_NAMES.a, b: b || Core.DEF_NAMES.b };
     commit(); toast('프로필을 저장했어요');
   },
-  'set-theme': function (el) { S.state.settings.theme = el.getAttribute('data-v'); S._bgKey = ''; commit(); },
+  'set-theme': function (el) { S.state.settings.theme = el.getAttribute('data-v'); S.themeManual = true; savePref(); S._bgKey = ''; commit(); },
   'bg-upload': function () {
     pickOnePhoto().then(function (meta) {
       if (!meta) return;
@@ -5976,16 +6019,18 @@ function onChange(ev) {
   if (t.id === 'jsonPick') { handleJsonFile(t.files && t.files[0]); t.value = ''; }
 }
 
-window.Unifl = { S: S, Core: Core, render: render, commit: commit, savePhoto: savePhoto, today: today, petSvg: petSvg };
+window.Unifl = { S: S, Core: Core, render: render, commit: commit, savePhoto: savePhoto, today: today, petSvg: petSvg, detectAutoDark: detectAutoDark, effTheme: effTheme };
 function boot() {
   S.cfg = loadCfg();
-  var pref = loadPref(); S.me = pref.me;
-  var fresh = true;
-  try { fresh = !localStorage.getItem(Core.STORE_KEY); } catch (e) {}
+  var pref = loadPref(); S.me = pref.me; S.themeManual = !!pref.themeManual;
   S.state = loadLocal();
   rememberPhotoMeta(S.state);
-  /* 첫 실행이고 기기가 다크 모드를 쓰면 다크 테마(딥 네이비)로 시작 */
-  if (fresh && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) S.state.settings.theme = 'navy';
+  /* v1.1.2: 테마는 effTheme() 이 정한다 — 설정 → 테마에서 직접 고른 적이 없고 기기가 다크 모드면 딥 네이비로 시작(자동 다크 반전 회피),
+     직접 고른 테마(수동 선택)는 OS 다크 모드보다 우선해 그대로 유지한다 */
+  try {
+    var mqDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    if (mqDark && mqDark.addEventListener) mqDark.addEventListener('change', function () { if (!S.themeManual) { S._bgKey = ''; render(); } });
+  } catch (e) {}
   /* v1.0.2: pinSet 으로 알려진 기기는 부팅 즉시 잠금부터 — 서버 확인 전에는 홈 12블록을 열지 않는다 */
   if (S.cfg.url && S.cfg.pinSet) {
     S.unlocked = false;

@@ -560,7 +560,7 @@ t('JSON 백업 내보내기 → 가져오기 왕복', function () {
   var text = Core.exportBackup(s);
   var parsed = JSON.parse(text);
   eq(parsed.app, 'couple-unifl');
-  eq(parsed.version, '1.1.1');
+  eq(parsed.version, '1.1.2');
   var r = Core.parseBackup(text);
   eq(r.ok, true);
   eq(r.state.ddays.length, 1);
