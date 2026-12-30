@@ -314,6 +314,7 @@ def main():
     check("MAP_DBL_RESET_Z" in html and "if (S.mapZoom >= MAP_DBL_RESET_Z) mapFit();" in html, "최대치(8×) 근처 더블탭 → 1× 전체 보기 복귀")
     check('tabindex="0"' in html and 'aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight + - 0"' in html and "svg.addEventListener('keydown'" in html, "지도 키보드 접근성(tabindex · 화살표 · ＋/－ · 0)")
     check("touch-action: none; -webkit-user-select: none" in html and "svg.dragging" in html, "지도 SVG touch-action none · 텍스트 선택 방지 · 드래그 커서")
+    check("svg:focus { outline: none; }" in html and "svg.kbd:focus" in html and "svg.classList.remove('kbd')" in html and "svg.classList.add('kbd')" in html, "포커스 링은 키보드 조작(.kbd) 때만 — 터치·마우스 탭에 검은 테두리 없음")
     check("var s = Math.min(1, Math.max(0, z - 1));" in html and "txMin = W / 2 - cxMax * z" in html, "패닝 클램프: 확대 시 가장자리를 화면 중앙까지 여유 있게")
     check("unitPx()" in html and "S.mapTx = drag.tx + dx / u" in html, "드래그 패닝 1:1(확대 배율 보정)")
     check("function applyMapTransform" in html and "var grow = 1 + 0.12" in html and "var pad = 0.6;" in html, "라벨 화면 크기 일정 · 확대 시 약간 확대 · 겹침 여백 유지")

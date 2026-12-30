@@ -420,7 +420,9 @@ a { color: var(--accent); }
 #view.mapview .map-stage { position: relative; width: 100%; height: calc(100vh - 86px); height: calc(100dvh - 86px); min-height: 460px; max-height: 860px; overflow: hidden; touch-action: none; padding-top: 152px; }
 #view.mapview .map-stage svg { width: 100%; height: 100%; display: block; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: grab; }
 #view.mapview .map-stage svg.dragging { cursor: grabbing; }
-#view.mapview .map-stage svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+#view.mapview .map-stage svg:focus { outline: none; }
+/* 키보드로 지도를 조작할 때만("kbd") 포커스 링 표시 — 터치·마우스 탭에서는 보이지 않는다 */
+#view.mapview .map-stage svg.kbd:focus { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 16px; }
 .map-top { position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 480px; padding: calc(10px + var(--safe-t)) 16px 0; z-index: 30; pointer-events: none; }
 .map-top > * { pointer-events: auto; }
 .map-top .row { justify-content: space-between; }
@@ -3530,6 +3532,7 @@ function mountMap() {
 
   svg.addEventListener('pointerdown', function (ev) {
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    svg.classList.remove('kbd'); /* 터치·마우스 조작으로는 포커스 링을 보이지 않는다 */
     pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
     try { svg.setPointerCapture(ev.pointerId); } catch (e) {}
     if (count() === 1) {
@@ -3614,6 +3617,7 @@ function mountMap() {
   /* 키보드 접근성: 지도에 포커스가 있으면 화살표(이동) · ＋/－(확대/축소) · 0(전체 보기) */
   svg.addEventListener('keydown', function (ev) {
     var k = ev.key;
+    svg.classList.add('kbd');
     if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowDown') {
       ev.preventDefault();
       var step = 60 / unitPx() * (ev.shiftKey ? 2.5 : 1);
